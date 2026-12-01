@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RTU DITEF thesis.yaml",
+  "type": "object",
+  "required": ["meta", "annotation", "abstract", "introduction", "chapters", "conclusions"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["work_type", "title", "author", "program_level", "program", "institute", "supervisor", "year"],
+      "properties": {
+        "work_type": {"enum": ["bachelor", "master", "diploma", "qualification"]},
+        "demo": {"type": "boolean"},
+        "language": {"enum": ["lv", "en"]},
+        "citation_style": {"enum": ["author-year", "numeric"]},
+        "bib_style": {"enum": ["iso", "ieee"], "description": "iso = ISO 690 (default) | ieee (numeric only)"},
+        "bibliography": {"type": "string"},
+        "title": {"type": "string", "minLength": 3},
+        "author": {"type": "object", "required": ["name", "student_id"],
+                   "properties": {"name": {"type": "string"}, "student_id": {"type": "string"}, "gender": {"enum": ["m", "f"]}}},
+        "program_level": {"type": "string"},
+        "program": {"type": "string"},
+        "institute": {"type": "string"},
+        "supervisor": {"type": "object", "required": ["degree", "name"],
+                       "properties": {"degree": {"type": "string"}, "position": {"type": "string"}, "name": {"type": "string"}}},
+        "year": {"type": "integer", "minimum": 2000, "maximum": 2100}
+      }
+    },
+    "annotation": {"$ref": "#/definitions/abstract"},
+    "abstract": {"$ref": "#/definitions/abstract"},
+    "abbreviations": {"type": "object", "additionalProperties": {"type": "string"}},
+    "introduction": {"type": "object", "required": ["content"], "properties": {"content": {"$ref": "#/definitions/blocks"}}},
+    "chapters": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/section"}},
+    "conclusions": {"type": "object", "required": ["content"], "properties": {"content": {"$ref": "#/definitions/blocks"}}},
+    "appendices": {"type": "array", "items": {"type": "object", "required": ["id", "title"],
+        "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "content": {"$ref": "#/definitions/blocks"}}}},
+    "drawings": {"type": "array", "items": {"type": "object", "required": ["id", "title"],
+        "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "file": {"type": "string"}, "source": {"$ref": "#/definitions/source"}}}}
+  },
+  "definitions": {
+    "abstract": {"type": "object", "required": ["keywords", "text"],
+                 "properties": {"keywords": {"type": "array", "items": {"type": "string"}}, "text": {"type": "string"}}},
+    "source": {"type": "object", "required": ["mode", "cite"],
+               "properties": {"mode": {"enum": ["adopted", "modified"]}, "cite": {"type": "string"}}},
+    "section": {"type": "object", "required": ["title"],
+                "properties": {"title": {"type": "string"}, "id": {"type": "string"},
+                               "content": {"$ref": "#/definitions/blocks"},
+                               "sections": {"type": "array", "items": {"$ref": "#/definitions/section"}}}},
+    "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}},
+    "block": {"oneOf": [
+      {"type": "string"},
+      {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["p", "list", "figure", "table", "equation", "code", "raw"]}}}
+    ]}
+  }
+}

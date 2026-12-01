@@ -1,0 +1,67 @@
+%% drawing_frame.tex -- RTU DITEF drawing sheet frame + main title block (guidelines sec. 8, figs 8.1/8.2)
+%% Compile:  xelatex drawing_frame.tex          (A4 portrait by default)
+%%           xelatex "\def\sheet{A3}\input{drawing_frame.tex}"   (A3 landscape)
+%% Put your CAD drawing as a PDF into the frame with \drawing{file.pdf}, or draw with TikZ in the marked area.
+\documentclass{article}
+\ifdefined\sheet\else\def\sheet{A4}\fi
+\def\isA{A4}
+\ifx\sheet\isA\usepackage[paperwidth=210mm,paperheight=297mm,margin=0pt]{geometry}\else\usepackage[paperwidth=420mm,paperheight=297mm,margin=0pt]{geometry}\fi
+\usepackage{tikz}\usetikzlibrary{calc}\usepackage{fontspec}\usepackage{graphicx}
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{TeX Gyre Termes}}
+\pagestyle{empty}\setlength{\parindent}{0pt}
+
+%% ---- fill in the fields (numbers refer to fig. 8.2) ----------------------------------------------------------
+\def\fDrawn{I. Zālītis}                         % (1) drafter
+\def\fSuper{A. Dolgicers}                       % (2) project supervisor
+\def\fConsult{J. Kozadajevs}                    % (3) consultant
+\def\fNorm{L. Zemīte}                           % (4) standards controller
+\def\fCode{RECR01.2024.201REB598.00.00.00.E1}   % (5) drawing code (group.year.ID.00.00.00.<type letter+digit>)
+\def\fTitle{Simulācijās analizētās elektroenerģētiskās sistēmas vienlīnijas shēma} % (6)
+\def\fLitera{M}                                 % (7) M = study drawing
+\def\fScale{1:100}                              % (8)
+\def\fSheetNo{1}                                % (9)
+\def\fSheets{1}                                 % (10)
+\def\fWork{Noslēguma darba nosaukums}           % (11)
+\def\fFac{RTU DITEF}                            % (12) "RTU" + faculty abbreviation
+
+\newcommand{\drawing}[1]{\includegraphics[width=\linewidth,height=\linewidth,keepaspectratio]{#1}}
+
+\begin{document}
+\newlength{\PW}\newlength{\PH}\setlength{\PW}{\paperwidth}\setlength{\PH}{\paperheight}
+\noindent
+\begin{tikzpicture}[x=1mm,y=1mm,remember picture,overlay,every node/.style={font=\small}]
+  % page origin: lower-left corner of the sheet
+  \coordinate (O) at (current page.south west);
+  \pgfmathsetmacro{\W}{\the\PW/1mm}\pgfmathsetmacro{\H}{\the\PH/1mm}
+  % frame: 20 mm from left, 5 mm from other edges, line 0.35 mm
+  \draw[line width=0.35mm] ($(O)+(20,5)$) rectangle ($(O)+(\W-5,\H-5)$);
+  % title block 185 x 55 mm, lower-right corner of the frame, columns 7+10+23+15+10+70+50, rows 5 mm
+  \begin{scope}[shift={($(O)+(\W-5-185,5)$)},line width=0.35mm]
+    \draw (0,0) rectangle (185,55);
+    % left block: 11 rows x 5 mm, columns 7+10+23+15+10 = 65 mm
+    \foreach \y in {5,10,...,50}{\draw[line width=0.18mm] (0,\y)--(65,\y);}
+    \foreach \x in {7,17,40,55}{\draw[line width=0.18mm] (\x,0)--(\x,55);}
+    \draw (65,0)--(65,55);
+    % right block
+    \draw (65,40)--(185,40) (65,15)--(185,15) (135,0)--(135,40) (135,35)--(185,35) (135,20)--(185,20);
+    \draw[line width=0.18mm] (150,20)--(150,40) (168,20)--(168,40) (150,15)--(150,20);
+    % fixed labels
+    \node at (3.5,37.5) {\scriptsize Izm.}; \node at (12,37.5) {\scriptsize Lapa};
+    \node at (28.5,37.5) {\scriptsize Dokum. Nr.}; \node at (47.5,37.5) {\scriptsize Paraksts}; \node at (60,37.5) {\scriptsize Dat.};
+    \node[anchor=east] at (17,32.5) {\scriptsize Rasēja};    \node[anchor=east] at (17,27.5) {\scriptsize Proj. vad.};
+    \node[anchor=east] at (17,22.5) {\scriptsize Konsult.};  \node[anchor=east] at (17,17.5) {\scriptsize Nomk.};
+    \node at (142.5,37.5) {\scriptsize Litera}; \node at (159,37.5) {\scriptsize Masa}; \node at (176.5,37.5) {\scriptsize Mērogs};
+    % fields (1)-(12)
+    \node[anchor=west] at (18,32.5) {\scriptsize\fDrawn};   \node[anchor=west] at (18,27.5) {\scriptsize\fSuper};   % (1) (2)
+    \node[anchor=west] at (18,22.5) {\scriptsize\fConsult}; \node[anchor=west] at (18,17.5) {\scriptsize\fNorm};    % (3) (4)
+    \node at (125,47.5) {\normalsize\fCode};                                                                        % (5)
+    \node[text width=64mm,align=center] at (100,27.5) {\normalsize\fTitle};                                         % (6)
+    \node at (142.5,27.5) {\fLitera}; \node at (176.5,27.5) {\fScale};                                              % (7) (8)
+    \node at (142.5,17.5) {\scriptsize \fSheetNo.\ lapa}; \node at (167.5,17.5) {\scriptsize Lapu skaits -- \fSheets}; % (9) (10)
+    \node[text width=64mm,align=center] at (100,7.5) {\small\fWork};                                                % (11)
+    \node at (160,7.5) {\normalsize\fFac};                                                                          % (12)
+  \end{scope}
+  % drawing area: put your drawing here
+  \node[anchor=north west,inner sep=0pt] at ($(O)+(22,\H-7)$) {\parbox{100mm}{\scriptsize (drawing area -- use \textbackslash drawing\{file.pdf\})}};
+\end{tikzpicture}
+\end{document}
