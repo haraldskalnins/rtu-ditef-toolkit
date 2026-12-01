@@ -1,0 +1,100 @@
+settings:
+  template: IT_prezentacijas_veidne.pptx
+  output: prezentacija.pptx
+
+slides:
+  - type: title
+    title: Mašīnmācīšanās metožu salīdzinājums attēlu klasifikācijas uzdevumā datu trūkuma apstākļos
+    author: Jānis Bērziņš
+    supervisor: Dr. sc. ing., prof. Anna Kalniņa
+    year: 2026./2027. studiju gads
+
+  - title: Darba aktualitāte
+    bullets:
+      - Attēlu klasifikācija ir **plaši izmantota** medicīnā, rūpniecībā un drošībā
+      - Praksē marķētu datu bieži ir maz
+      - - Marķēšana ir dārga un laikietilpīga
+        - Nepieciešami eksperti
+      - Nepieciešams objektīvs metožu salīdzinājums
+
+  - title: Darba mērķis un uzdevumi
+    text: "Mērķis: salīdzināt klasiskās un dziļās mācīšanās metodes ierobežotu datu apstākļos."
+    bullets:
+      - Izpētīt esošos risinājumus
+      - Sagatavot datu kopu un eksperimentu vidi
+      - Realizēt un novērtēt četras metodes
+      - Izstrādāt ieteikumus metodes izvēlei
+
+  - title: Sistēmas arhitektūra
+    bullets:
+      - Datu priekšapstrāde un papildināšana
+      - Modeļu apmācība un validācija
+      - Rezultātu uzkrāšana
+    caption: "1. att. Eksperimentu vides arhitektūra"
+
+  - title: Lietotāja saskarne (plats ekrānuzņēmums)
+    bullets:
+      - Vienkārša vadības cilne
+      - Reāllaika rezultātu attēlošana
+    image: ../figures/temperature_drop.png
+    caption: "2. att. Saskarnes ekrānuzņēmums"
+
+  - title: Datu apstrādes konveijers
+    bullets:
+      - Ievades dati tiek normalizēti, sadalīti apmācības un testa kopās, un katrai metodei tiek atlasīti optimālie hiperparametri.
+      - Visi eksperimenti atkārtoti piecas reizes.
+    image: ../figures/temperature_drop.png
+
+  - title: Garais attēls
+    bullets:
+      - Īss teksts
+      - Vēl viens
+    image: ../figures/temperature_drop.png
+    caption: "3. att. Garais attēls"
+
+  - title: Metožu salīdzinājums
+    bullets:
+      - CNN uzrāda augstāko precizitāti, taču prasa ievērojami vairāk laika
+      - Random Forest – labākais kompromiss
+    table: dati.csv
+    caption: "1. tab. Metožu rezultāti testa kopā"
+
+  - title: Tabula bez teksta
+    table:
+      header: [Parametrs, Vērtība]
+      rows: [[Mācīšanās ātrums, 0.001], [Partijas izmērs, 32], [Epohas, 50]]
+
+  - title: Precizitāte pa metodēm
+    bullets:
+      - Atšķirības starp metodēm ir statistiski nozīmīgas
+      - Dziļās metodes uzvar pie >1000 paraugiem
+    chart:
+      type: column
+      categories: [LR, SVM, RF, CNN]
+      series:
+        Precizitāte: [0.81, 0.86, 0.91, 0.95]
+        Atsaucamība: [0.77, 0.82, 0.88, 0.93]
+      labels: false
+
+  - title: Eksperimentu rezultāti
+    # images:
+    #   - {path: figs/a.png, caption: "(a) LR"}
+    #   - {path: figs/b.png, caption: "(b) SVM"}
+    #   - {path: figs/c.png, caption: "(c) CNN"}
+
+  - title: Secinājumi
+    bullets:
+      - Dziļās mācīšanās metodes sasniedz augstāko precizitāti, ja pieejams pietiekams datu apjoms, taču mazās datu kopās klasiskās metodes ir konkurētspējīgas.
+      - Datu papildināšana uzlabo CNN rezultātus vidēji par 7 procentpunktiem.
+      - Random Forest ir labākais kompromiss starp precizitāti un aprēķinu laiku.
+      - Turpmākā darbā ieteicams pārbaudīt pārneses mācīšanos ar iepriekš apmācītiem modeļiem.
+      - Izstrādātā eksperimentu vide ir atkārtoti izmantojama citiem klasifikācijas uzdevumiem.
+      - Iegūtie rezultāti apstiprina pētījuma hipotēzi.
+
+  - title: Divas kolonnas
+    columns:
+      - [Ieguvumi, Zemākas izmaksas, Ātrāka izstrāde]
+      - [Riski, Datu kvalitāte, Pārmācīšanās]
+
+  - type: thanks
+    variant: 1

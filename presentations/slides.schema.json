@@ -1,0 +1,573 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RTU DITEF ITI presentation (build_deck.py)",
+  "type": "object",
+  "required": [
+    "slides"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "template": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "font": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            }
+          }
+        },
+        "font_max": {
+          "type": "number",
+          "default": 40
+        },
+        "font_min": {
+          "type": "number",
+          "default": 24
+        },
+        "gap": {
+          "type": "number",
+          "default": 0.7,
+          "description": "Inches between text and media"
+        },
+        "title_max": {
+          "type": "number",
+          "default": 72
+        },
+        "title_min": {
+          "type": "number",
+          "default": 44
+        },
+        "caption_pt": {
+          "type": "number",
+          "default": 22
+        },
+        "table_font_max": {
+          "type": "number",
+          "default": 36
+        },
+        "table_font_min": {
+          "type": "number",
+          "default": 18
+        },
+        "chart_font": {
+          "type": "number",
+          "default": 24
+        },
+        "layout_title": {
+          "type": "string"
+        },
+        "layout_content": {
+          "type": "string"
+        },
+        "layout_two_col": {
+          "type": "string"
+        },
+        "layout_three_col": {
+          "type": "string"
+        },
+        "proto_title_slide": {
+          "type": "integer"
+        },
+        "proto_thanks_slide": {
+          "type": "object"
+        },
+        "label_author": {
+          "type": "string",
+          "default": "Darba autors: "
+        },
+        "label_supervisor": {
+          "type": "string",
+          "default": "Darba vadītājs: "
+        }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "title"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "title"
+              },
+              "title": {
+                "type": "string",
+                "description": "Thesis title (font shrinks automatically for long titles)"
+              },
+              "author": {
+                "type": "string"
+              },
+              "supervisor": {
+                "type": "string"
+              },
+              "supervisors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Joined with '; '"
+              },
+              "year": {
+                "type": "string",
+                "description": "Replaces the whole line, e.g. '2026./2027. studiju gads'"
+              },
+              "programme": {
+                "type": "string"
+              },
+              "institute": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "thanks"
+              },
+              "variant": {
+                "enum": [
+                  1,
+                  2
+                ],
+                "default": 1,
+                "description": "1 = centred text, 2 = teal corner box"
+              },
+              "text": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "content"
+              },
+              "title": {
+                "type": "string"
+              },
+              "text": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ],
+                "description": "Plain paragraphs without bullets (placed before bullets)"
+              },
+              "bullets": {
+                "$ref": "#/definitions/bulletList"
+              },
+              "columns": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": {
+                  "$ref": "#/definitions/bulletList"
+                },
+                "description": "Explicit text columns (cannot be combined with a media item)"
+              },
+              "image": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/definitions/imageObj"
+                  }
+                ]
+              },
+              "images": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 6,
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/definitions/imageObj"
+                    }
+                  ]
+                },
+                "description": "Gallery, auto-packed into rows"
+              },
+              "table": {
+                "$ref": "#/definitions/table"
+              },
+              "chart": {
+                "$ref": "#/definitions/chart"
+              },
+              "caption": {
+                "type": "string",
+                "description": "Caption for image/table/chart"
+              },
+              "alt": {
+                "type": "string"
+              },
+              "position": {
+                "enum": [
+                  "auto",
+                  "right",
+                  "left",
+                  "below",
+                  "above"
+                ],
+                "default": "auto",
+                "description": "Where the media goes relative to the text"
+              },
+              "split": {
+                "type": "number",
+                "exclusiveMinimum": 0.1,
+                "maximum": 0.9,
+                "description": "Fraction of the width given to the TEXT when media is beside it"
+              },
+              "font_size": {
+                "type": "number",
+                "minimum": 10,
+                "maximum": 80,
+                "description": "Force the body font size (pt)"
+              },
+              "notes": {
+                "type": "string",
+                "description": "Speaker notes"
+              }
+            },
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "image",
+                    "images"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "image",
+                    "table"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "image",
+                    "chart"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "images",
+                    "table"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "images",
+                    "chart"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "table",
+                    "chart"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "columns",
+                    "image"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "columns",
+                    "images"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "columns",
+                    "table"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "columns",
+                    "chart"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "bulletItem": {
+      "description": "A bullet: plain string (supports **bold** and *italic*), a nested list (sub-bullets of the previous item), or {text, sub}.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/bulletItem"
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "sub": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/bulletItem"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "bulletList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/bulletItem"
+      }
+    },
+    "imageObj": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "caption": {
+          "type": "string"
+        },
+        "alt": {
+          "type": "string",
+          "description": "Alt text for accessibility"
+        }
+      }
+    },
+    "chart": {
+      "type": "object",
+      "required": [
+        "categories",
+        "series"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "column",
+            "bar",
+            "stacked_column",
+            "stacked_bar",
+            "line",
+            "pie",
+            "doughnut"
+          ],
+          "default": "column"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "minItems": 1
+        },
+        "series": {
+          "oneOf": [
+            {
+              "type": "object",
+              "description": "name -> list of numbers",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "values"
+                ],
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "boolean",
+          "description": "Show data labels"
+        },
+        "x_title": {
+          "type": "string"
+        },
+        "y_title": {
+          "type": "string"
+        }
+      }
+    },
+    "table": {
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "Path to a CSV file (first row = header)"
+        },
+        {
+          "type": "object",
+          "required": [
+            "csv"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "csv": {
+              "type": "string"
+            },
+            "delimiter": {
+              "type": "string",
+              "maxLength": 1,
+              "default": ","
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "header",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "header": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

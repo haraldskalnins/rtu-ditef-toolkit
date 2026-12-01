@@ -1,0 +1,5 @@
+Metode,Precizitāte,Atsaucamība
+LR,0.81,0.77
+SVM,0.86,0.82
+RF,0.91,0.88
+CNN,0.95,0.93

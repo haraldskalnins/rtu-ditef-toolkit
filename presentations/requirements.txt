@@ -1,0 +1,4 @@
+python-pptx
+PyYAML
+Pillow
+lxml
