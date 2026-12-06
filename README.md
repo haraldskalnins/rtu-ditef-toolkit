@@ -94,7 +94,7 @@ Building PDFs needs XeLaTeX, `latexmk`, Biber, `biblatex-iso690`, TeX Gyre fonts
 **Ubuntu/Debian**
 ```
 sudo apt install texlive-xetex texlive-latex-extra texlive-pictures texlive-bibtex-extra \
-  texlive-lang-european biber latexmk fonts-texgyre
+  texlive-lang-european texlive-fonts-recommended biber latexmk fonts-texgyre
 ```
 
 **macOS**

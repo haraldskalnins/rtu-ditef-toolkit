@@ -71,7 +71,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends latexmk biber fonts-texgyre \
-            texlive-xetex texlive-latex-extra texlive-pictures texlive-bibtex-extra texlive-lang-european
+            texlive-xetex texlive-latex-extra texlive-pictures texlive-bibtex-extra texlive-lang-european \
+            texlive-fonts-recommended
+          kpsewhich pzdr.tfm
 
       - run: python -m unittest discover -s tests
       - run: python rtu_build.py check thesis.yaml
