@@ -314,7 +314,7 @@ fn create_project(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> 
             "figures/temperature_drop.png",
             include_bytes!("../../../figures/temperature_drop.png"),
         ),
-        ("thesis.yaml", include_bytes!("../../starter/thesis.yaml")),
+        ("thesis.yaml", include_bytes!("../../../thesis.yaml")),
     ];
     let figures = path.join("figures");
     fs::create_dir(&figures).map_err(error)?;
