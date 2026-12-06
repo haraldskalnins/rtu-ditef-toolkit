@@ -15,6 +15,44 @@ Implements *Studiju noslēguma darba noformēšanas norādījumi* (RTU DITEF, 20
 | `drawing_frame.tex` | TikZ drawing frame + main title block (sec. 8, A4 / A3) |
 | `sample_output.pdf` | Output built from the sample |
 
+## Desktop app
+
+The desktop app edits the YAML thesis and its bibliography in Monaco and previews the PDF while you type. Open the repository's `thesis.yaml` to try the sample or create a separate project for your own work. Keep the bibliography, figures, and drawings beside the YAML or in subfolders. The PDF preview can use unsaved edits. Save those edits before exporting a PDF or ORTUS files.
+
+### Run from source
+
+Install Node.js 22.13 or newer, stable Rust, Python 3.10 or newer, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. Follow the [TeX setup below](#setup). The editor and inline schema hints can run before Python and TeX are configured.
+
+Run these commands from the repository root on macOS or Linux.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+cd desktop
+npm ci
+npm run tauri -- dev
+```
+
+Run these commands from the repository root in Windows PowerShell.
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:PATH = "$(Resolve-Path .venv\Scripts);$env:PATH"
+Set-Location desktop
+npm ci
+npm run tauri -- dev
+```
+
+From the same terminal, run `python -c "import yaml, jinja2, pypdf, jsonschema"`, `xelatex --version`, `latexmk -v`, and `biber --version` to check the engine dependencies. On macOS, the standard MacTeX executable folder is `/Library/TeX/texbin`. If Windows does not find the TeX commands after installation, restart PowerShell to refresh its `PATH`.
+
+If a OneDrive checkout reports a Cargo build error such as `Operation not permitted`, put build output in a local directory. On macOS, run `CARGO_TARGET_DIR="$TMPDIR/rtu-ditef-target" npm run tauri -- dev` from `desktop`.
+
+### Source checks and release status
+
+GitHub Actions checks the TypeScript and Rust builds on macOS, Windows, and Ubuntu 22.04. A separate Ubuntu job builds and packages the sample with XeLaTeX. The desktop currently runs from source. Installer builds, signing, notarization, and the tagged GitHub Release workflow are planned separately.
+
 ## Setup
 Install the Python dependencies:
 ```

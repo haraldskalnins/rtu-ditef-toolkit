@@ -83,7 +83,7 @@ def flatten(data):
     return ev
 
 
-def pre_validate(data, root="."):
+def pre_validate(data, root=".", *, bibliography=None):
     root = Path(root)
     iss = []
     E = lambda w, m, r="": iss.append(Issue("ERROR", w, m, r))
@@ -102,7 +102,7 @@ def pre_validate(data, root="."):
         W("abstract", "abstract length differs a lot from the annotation; it must be an identical translation", "2.1. tabula")
 
     ev = flatten(data)
-    bib_path = root / meta.get("bibliography", "refs.bib")
+    bib_path = bibliography if bibliography is not None else root / meta.get("bibliography", "refs.bib")
     bib = _bib_keys(bib_path)
     if bib is None:
         E("meta.bibliography", f"{bib_path} not found")

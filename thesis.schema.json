@@ -45,10 +45,46 @@
                 "properties": {"title": {"type": "string"}, "id": {"type": "string"},
                                "content": {"$ref": "#/definitions/blocks"},
                                "sections": {"type": "array", "items": {"$ref": "#/definitions/section"}}}},
+    "listStyle": {"enum": ["arabic_paren", "letter_paren", "arabic_dot", "dash", "bullet"]},
+    "listItems": {"type": "array", "items": {"oneOf": [
+      {"type": "string"},
+      {"type": "object", "required": ["text", "items"], "properties": {
+        "text": {"type": "string"}, "items": {"$ref": "#/definitions/listItems"},
+        "style": {"$ref": "#/definitions/listStyle"}
+      }}
+    ]}},
     "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}},
     "block": {"oneOf": [
       {"type": "string"},
-      {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["p", "list", "figure", "table", "equation", "code", "raw"]}}}
+      {"type": "object", "required": ["type"], "properties": {
+        "type": {"enum": ["p", "list", "figure", "table", "equation", "code", "raw"]},
+        "text": {"type": "string"}, "tex": {"type": "string"}, "id": {"type": "string"},
+        "file": {"type": "string"}, "caption": {"type": "string"}, "note": {"type": "string"},
+        "intro": {"type": "string"}, "code": {"type": "string"},
+        "source": {"$ref": "#/definitions/source"},
+        "items": {"$ref": "#/definitions/listItems"},
+        "style": {"$ref": "#/definitions/listStyle"},
+        "columns": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["title"], "properties": {
+            "title": {"type": "string"}, "align": {"enum": ["l", "c", "r", "j"]}
+          }
+        }},
+        "rows": {"type": "array", "items": {"type": "array"}},
+        "where": {"type": "array", "items": {
+          "type": "object", "required": ["sym", "desc"],
+          "properties": {"sym": {"type": "string"}, "desc": {"type": "string"}}
+        }}
+      }, "allOf": [
+        {"if": {"properties": {"type": {"const": "p"}}}, "then": {"required": ["text"]}},
+        {"if": {"properties": {"type": {"const": "list"}}}, "then": {"required": ["items"]}},
+        {"if": {"properties": {"type": {"const": "figure"}}}, "then": {
+          "required": ["id", "caption"], "anyOf": [{"required": ["file"]}, {"required": ["tex"]}]
+        }},
+        {"if": {"properties": {"type": {"const": "table"}}}, "then": {"required": ["id", "caption", "columns", "rows"]}},
+        {"if": {"properties": {"type": {"const": "equation"}}}, "then": {"required": ["id", "tex"]}},
+        {"if": {"properties": {"type": {"const": "code"}}}, "then": {"required": ["code"]}},
+        {"if": {"properties": {"type": {"const": "raw"}}}, "then": {"required": ["tex"]}}
+      ]}
     ]}
   }
 }
