@@ -174,7 +174,7 @@
 %% ---- Front pages -------------------------------------------------------------------------
 %% #1 institute  #2 author  #3 programme line  #4 TITLE  #5 WORK TYPE  #6 supervisor role  #7 supervisor name  #8 year
 %% (fixed strings are passed in from the template so the class stays language-neutral)
-\newcommand{\rtutitlepage}[9]{\clearpage\thispagestyle{empty}\begingroup
+\newcommand{\rtutitlepage}[9]{\clearpage\rtufollow{meta}\thispagestyle{empty}\begingroup
   \renewcommand{\baselinestretch}{1}\centering\parindent=0pt
   {\bfseries\fontsize{16}{19}\selectfont #1\par}% university
   {\fontsize{15}{18}\selectfont #2\par}% faculty
@@ -194,6 +194,7 @@
 \newcommand{\rtutitleyear}[1]{{\centering\fontsize{16}{19}\selectfont #1\par}}
 %% ---- Hyperlinks: invisible, black (printed/PDF-signed work) ------------------------------------
 \RequirePackage[hidelinks,bookmarksnumbered]{hyperref}
+\newcommand{\rtufollow}[1]{\Hy@raisedlink{\hypertarget{rtu-follow-#1}{}}}
 
 %% ---- Source-code listings via fvextra -------------------------------------------------------------
 \fvset{breaklines=true,breakanywhere=true,xleftmargin=1cm,xrightmargin=1cm}

@@ -29,7 +29,7 @@ def _words(t):
 
 
 def _bib_keys(path):
-    if not Path(path).exists():
+    if not Path(path).is_file():
         return None
     return set(re.findall(r"@\w+\s*\{\s*([^,\s]+)\s*,", Path(path).read_text(encoding="utf-8")))
 
@@ -83,7 +83,7 @@ def flatten(data):
     return ev
 
 
-def pre_validate(data, root="."):
+def pre_validate(data, root=".", *, bibliography=None):
     root = Path(root)
     iss = []
     E = lambda w, m, r="": iss.append(Issue("ERROR", w, m, r))
@@ -102,7 +102,7 @@ def pre_validate(data, root="."):
         W("abstract", "abstract length differs a lot from the annotation; it must be an identical translation", "2.1. tabula")
 
     ev = flatten(data)
-    bib_path = root / meta.get("bibliography", "refs.bib")
+    bib_path = bibliography if bibliography is not None else root / meta.get("bibliography", "refs.bib")
     bib = _bib_keys(bib_path)
     if bib is None:
         E("meta.bibliography", f"{bib_path} not found")
@@ -191,7 +191,7 @@ def pre_validate(data, root="."):
                     E(e[3], "caption must not end with a full stop", "5./6. nodaļa")
                 elif cap[0].islower():
                     E(e[3], "caption must start with a capital letter", "5./6. nodaļa")
-            if e[1] == "fig" and "file" in b and not (root / b["file"]).exists():
+            if e[1] == "fig" and "file" in b and not (root / b["file"]).is_file():
                 E(e[3], f"image file '{b['file']}' not found")
             if e[1] == "eq" and not b.get("where"):
                 W(e[3], "formula symbols need a legend ('kur ...')", "7. nodaļa")
@@ -200,7 +200,7 @@ def pre_validate(data, root="."):
                 if any(len(r) != n for r in b["rows"]):
                     E(e[3], "row length differs from number of columns")
     for d in data.get("drawings") or []:
-        if d.get("file") and not (root / d["file"]).exists():
+        if d.get("file") and not (root / d["file"]).is_file():
             E(f"drawing {d['id']}", f"file '{d['file']}' not found")
     for a in data.get("appendices") or []:
         pass
