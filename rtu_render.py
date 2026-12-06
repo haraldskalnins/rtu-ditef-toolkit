@@ -28,7 +28,7 @@ S = {
                author_label="Noslēguma darba autors", student=dict(m="students", f="studente"),
                sign="(paraksts, datums)", recommended="Noslēguma darbs ieteikts aizstāvēšanai",
                annot="ANOTĀCIJA", abstract="ABSTRACT", abbr="DARBĀ IZMANTOTIE SAĪSINĀJUMI",
-               intro="IEVADS", concl="REZULTĀTI UN SECINĀJUMI", sources="IZMANTOTIE INFORMĀCIJAS AVOTI",
+               intro="IEVADS", concl="SECINĀJUMI", sources="IZMANTOTIE INFORMĀCIJAS AVOTI",
                apps="PIELIKUMI", drawings="RASĒJUMI", sheet="lapa", stud_apl="stud. apl. nr.",
                prog="studiju programmas", aizgutsno="aizgūts no", modificets="modificēts no"),
     "en": dict(univ="RIGA TECHNICAL UNIVERSITY",
@@ -179,12 +179,12 @@ class Renderer:
                 + "}\\selectfont\n\\begin{Verbatim}\n" + code + "\n\\end{Verbatim}\n}\n\n")
 
     # ---- sections ---------------------------------------------------------------------
-    def section(self, sec, level):
+    def section(self, sec, level, destination):
         cmd = ["chapter", "section", "subsection"][level]
         lab = f"\\label{{sec:{sec['id']}}}" if sec.get("id") else ""
-        out = f"\\{cmd}{{{inline(sec['title'])}}}{lab}\n\n" + self.blocks(sec.get("content"))
-        for sub in sec.get("sections") or []:
-            out += self.section(sub, level + 1)
+        out = f"\\{cmd}{{{inline(sec['title'])}}}{lab}\\rtufollow{{{destination}}}\n\n" + self.blocks(sec.get("content"))
+        for index, sub in enumerate(sec.get("sections") or []):
+            out += self.section(sub, level + 1, f"{destination}-{index}")
         return out
 
     # ---- counts -----------------------------------------------------------------------
@@ -272,7 +272,7 @@ class Renderer:
             abstract=self._abstract(d["abstract"], st, "en"),
             abbreviations=sorted((d.get("abbreviations") or {}).items(), key=lambda kv: kv[0].casefold()),
             intro=self.blocks((d.get("introduction") or {}).get("content")),
-            chapters="".join(self.section(c, 0) for c in d.get("chapters", [])),
+            chapters="".join(self.section(c, 0, f"chapters-{i}") for i, c in enumerate(d.get("chapters", []))),
             concl=self.blocks((d.get("conclusions") or {}).get("content")),
             appendices=self.appendices(),
             drawings=self.drawings(),
@@ -299,19 +299,20 @@ class Renderer:
         out = ""
         multi = len(apps) > 1
         if multi:
-            out += f"\\rtuappdivider{{{self.s['apps'] if self.lang == 'lv' else 'Appendices'}}}\n"
-        for a in apps:
+            out += f"\\rtuappdivider{{{self.s['apps'] if self.lang == 'lv' else 'Appendices'}}}\\rtufollow{{appendices}}\n"
+        for i, a in enumerate(apps):
             cmd = "rtuappendix" if multi else "rtuappendixsingle"
-            out += f"\\{cmd}{{{inline(a['title'])}}}\\label{{app:{a['id']}}}\n" + self.blocks(a.get("content")) + "\n"
+            group = "" if multi else "\\rtufollow{appendices}"
+            out += f"\\{cmd}{{{inline(a['title'])}}}\\label{{app:{a['id']}}}{group}\\rtufollow{{appendices-{i}}}\n" + self.blocks(a.get("content")) + "\n"
         return out
 
     def drawings(self):
         dw = self.d.get("drawings") or []
         if not dw:
             return ""
-        out = f"\\rtuunnumchapter{{{self.s['drawings']}}}\n\n"
+        out = f"\\rtuunnumchapter{{{self.s['drawings']}}}\\rtufollow{{drawings}}\n\n"
         for i, x in enumerate(dw, 1):
             src = self.src_text(x.get("source"))
-            out += (f"\\refstepcounter{{rtudwg}}\\label{{dwg:{x['id']}}}\\thertudwg. {self.s['sheet']}. "
+            out += (f"\\refstepcounter{{rtudwg}}\\label{{dwg:{x['id']}}}\\rtufollow{{drawings-{i - 1}}}\\thertudwg. {self.s['sheet']}. "
                     f"{inline(x['title'])}{src}\n\n")
         return out

@@ -17,11 +17,13 @@ Implements *Studiju noslēguma darba noformēšanas norādījumi* (RTU DITEF, 20
 
 ## Desktop app
 
-The desktop app edits the YAML thesis and its bibliography in Monaco and previews the PDF while you type. Open the repository's `thesis.yaml` to try the sample or create a separate project for your own work. Keep the bibliography, figures, and drawings beside the YAML or in subfolders. The PDF preview can use unsaved edits. Save those edits before exporting a PDF or ORTUS files.
+The desktop app edits the YAML thesis and its bibliography in Monaco. Open the repository's `thesis.yaml` to try the sample or create a separate project for your own work. Keep the bibliography, figures, and drawings beside the YAML or in subfolders.
+
+Select **Enable compilation** and confirm the trust prompt for projects you trust. **Auto-preview** rebuilds the PDF from unsaved edits after you pause typing. **Follow cursor** shows the section under the YAML cursor and tracks it when pagination changes. Exporting a PDF or ORTUS files saves pending edits before building.
 
 ### Run from source
 
-Install Node.js 22.13 or newer, stable Rust, Python 3.10 or newer, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. Follow the [TeX setup below](#setup). The editor and inline schema hints can run before Python and TeX are configured.
+Install Node.js 22.13 or newer, current stable Rust, Python 3.10 or newer, and the operating system dependencies. The editor and inline schema hints can run before Python and TeX are configured. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) · [TeX setup](#setup)
 
 Run these commands from the repository root on macOS or Linux.
 
@@ -45,13 +47,41 @@ npm ci
 npm run tauri -- dev
 ```
 
-From the same terminal, run `python -c "import yaml, jinja2, pypdf, jsonschema"`, `xelatex --version`, `latexmk -v`, and `biber --version` to check the engine dependencies. On macOS, the standard MacTeX executable folder is `/Library/TeX/texbin`. If Windows does not find the TeX commands after installation, restart PowerShell to refresh its `PATH`.
+The app's **Toolchain** panel checks the engine dependencies and lets you select a Python executable or TeX bin folder. From the same terminal, run `python -c "import yaml, jinja2, pypdf, jsonschema"`, `xelatex --version`, `latexmk -v`, and `biber --version` to check the dependencies manually. On macOS, the standard MacTeX executable folder is `/Library/TeX/texbin`. If Windows does not find the TeX commands after installation, restart PowerShell to refresh its `PATH`.
 
-If a OneDrive checkout reports a Cargo build error such as `Operation not permitted`, put build output in a local directory. On macOS, run `CARGO_TARGET_DIR="$TMPDIR/rtu-ditef-target" npm run tauri -- dev` from `desktop`.
+If a OneDrive checkout reports a Cargo build error such as `Operation not permitted`, put build output in a local directory. On macOS, run `CARGO_TARGET_DIR="$TMPDIR/rtu-ditef-target" npm run tauri -- dev` from `desktop`. If the error persists, run the source checkout from a folder outside OneDrive. Your thesis files can stay in their original folder.
 
-### Source checks and release status
+### Run a GitHub release
 
-GitHub Actions checks the TypeScript and Rust builds on macOS, Windows, and Ubuntu 22.04. A separate Ubuntu job builds and packages the sample with XeLaTeX. The desktop currently runs from source. Installer builds, signing, notarization, and the tagged GitHub Release workflow are planned separately.
+Download the file for your system from [GitHub Releases](https://github.com/haraldskalnins/rtu-ditef-toolkit/releases). Open the Windows x64 `.exe` directly. On macOS, choose the Apple Silicon or Intel `.dmg` and drag the app into Applications. On Linux x64, make the `.AppImage` executable, then run it. Linux normally uses FUSE to mount AppImages. On a system without FUSE, try `./rtu-thesis-editor-linux-x64.AppImage --appimage-extract-and-run`. [Tauri AppImage guide](https://v2.tauri.app/distribute/appimage/)
+
+Windows needs the Microsoft Edge WebView2 Runtime. Recent Windows installations usually have it. [WebView2 setup](https://v2.tauri.app/start/prerequisites/#webview2)
+
+The download contains the desktop app and thesis engine files. Compiling a thesis also needs Python 3.10 or newer, the Python packages below, and TeX. [TeX setup](#setup)
+
+On macOS or Linux, run these commands and select `.venv/bin/python` in **Toolchain**.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install PyYAML Jinja2 pypdf jsonschema
+```
+
+On Windows, run these commands in PowerShell and select `.venv\Scripts\python.exe` in **Toolchain**.
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install PyYAML Jinja2 pypdf jsonschema
+```
+
+### Build a release
+
+GitHub Actions builds the desktop executable and runs Rust tests on macOS, Windows, and Ubuntu 22.04. A separate Ubuntu job runs the Python engine tests, then builds and packages the sample with XeLaTeX.
+
+For a local portable Windows build, run `npm ci` and `npm run tauri -- build --no-bundle -- --locked` from `desktop`. With Cargo's default target directory, the executable is `desktop/src-tauri/target/release/rtu-desktop.exe`.
+
+Push a `desktop-v<version>` tag that matches the version in `desktop/src-tauri/tauri.conf.json`. The release job creates a draft with all four downloads and a SHA-256 checksum file. Test the downloads on their target platforms before publishing the draft.
+
+For macOS distribution, configure the GitHub Actions secrets `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`. Use a Developer ID Application certificate and an app-specific password. With all five secrets unset, the workflow creates ad-hoc signed macOS builds for testing. Publish macOS downloads once the workflow has signed and notarized them. The Windows portable executable is unsigned and can trigger a SmartScreen warning. [Tauri macOS signing guide](https://v2.tauri.app/distribute/sign/macos/)
 
 ## Setup
 Install the Python dependencies:
@@ -63,7 +93,8 @@ Building PDFs needs XeLaTeX, `latexmk`, Biber, `biblatex-iso690`, TeX Gyre fonts
 
 **Ubuntu/Debian**
 ```
-sudo apt install texlive-xetex texlive-latex-extra texlive-pictures texlive-bibtex-extra biber latexmk fonts-texgyre
+sudo apt install texlive-xetex texlive-latex-extra texlive-pictures texlive-bibtex-extra \
+  texlive-lang-european biber latexmk fonts-texgyre
 ```
 
 **macOS**

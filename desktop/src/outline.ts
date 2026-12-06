@@ -4,22 +4,35 @@ export interface OutlineEntry {
   title: string;
   line: number;
   depth: number;
+  firstLine: number;
+  lastLine: number;
+  destination: string;
 }
 
 export function getOutline(source: string): OutlineEntry[] {
   const lineCounter = new LineCounter();
-  const document = parseDocument(source, { lineCounter });
+  const document = parseDocument(source, { lineCounter, version: '1.1' });
   const result: OutlineEntry[] = [];
 
-  function sections(value: unknown, depth: number) {
-    if (!isSeq(value) || depth > 3) return;
-    for (const item of value.items) {
+  function entry(title: string, start: number, end: number, titleOffset: number, depth: number, destination: string) {
+    result.push({
+      title, depth, destination,
+      line: lineCounter.linePos(titleOffset).line,
+      firstLine: lineCounter.linePos(start).line,
+      lastLine: lineCounter.linePos(Math.max(start, end - 1)).line,
+    });
+  }
+
+  function sections(value: unknown, depth: number, parent: string) {
+    if (!isSeq(value) || depth > 2) return;
+    for (const [index, item] of value.items.entries()) {
       if (!isMap(item)) continue;
+      const destination = `${parent}-${index}`;
       const title = item.get('title', true);
       if (isScalar(title) && typeof title.value === 'string' && title.range) {
-        result.push({ title: title.value, line: lineCounter.linePos(title.range[0]).line, depth });
+        entry(title.value, item.range?.[0] ?? title.range[0], item.range?.[1] ?? title.range[1], title.range[0], depth, destination);
       }
-      sections(item.get('sections', true), depth + 1);
+      if (parent.startsWith('chapters')) sections(item.get('sections', true), depth + 1, destination);
     }
   }
 
@@ -34,11 +47,16 @@ export function getOutline(source: string): OutlineEntry[] {
     if (!isScalar(item.key) || typeof item.key.value !== 'string' || !item.key.range) continue;
     const name = item.key.value;
     if (name === 'chapters') {
-      sections(item.value, 0);
+      sections(item.value, 0, name);
     } else {
       const title = labels.get(name);
-      if (title) result.push({ title, line: lineCounter.linePos(item.key.range[0]).line, depth: 0 });
-      if (name === 'appendices' || name === 'drawings') sections(item.value, 1);
+      if (title) {
+        const start = item.key.range[0];
+        const node = item.value;
+        const end = (isMap(node) || isSeq(node) || isScalar(node)) ? node.range?.[1] : undefined;
+        entry(title, start, end ?? item.key.range[1], start, 0, name);
+      }
+      if (name === 'appendices' || name === 'drawings') sections(item.value, 1, name);
     }
   }
   return result;

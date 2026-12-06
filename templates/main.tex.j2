@@ -31,7 +31,7 @@
 
 %% ---- 3. Annotation (appendix 3) ---------------------------------------------------------------
 \clearpage\label{rtu:annot:begin}
-\rtuplainchapter{\VAR{s.annot}}
+\rtuplainchapter{\VAR{s.annot}}\rtufollow{annotation}
 \noindent \VAR{annot.keywords}\par\vspace{12pt}
 \VAR{annot.text}
 
@@ -41,7 +41,7 @@
 %% ---- 4. Abstract --------------------------------------------------------------------------------
 \clearpage
 \begin{otherlanguage}{english}
-\rtuplainchapter{\VAR{s.abstract}}
+\rtuplainchapter{\VAR{s.abstract}}\rtufollow{abstract}
 \noindent \VAR{abstract.keywords}\par\vspace{12pt}
 \VAR{abstract.text}
 
@@ -55,7 +55,7 @@
 %% ---- Abbreviations (appendix 5): before the introduction, not in the TOC ----------------------
 \BLOCK{if abbreviations}
 \clearpage
-\rtuplainchapter{\VAR{s.abbr}}
+\rtuplainchapter{\VAR{s.abbr}}\rtufollow{abbreviations}
 \begingroup\raggedright\parindent=0pt
 \BLOCK{for k, v in abbreviations}
 \VAR{e(k)} -- \VAR{inline(v)}\par
@@ -64,7 +64,7 @@
 \BLOCK{endif}
 
 %% ---- 6. Introduction ----------------------------------------------------------------------------
-\rtuunnumchapter{\VAR{s.intro}}\label{rtu:intro:begin}
+\rtuunnumchapter{\VAR{s.intro}}\rtufollow{introduction}\label{rtu:intro:begin}
 \VAR{intro}
 \label{rtu:intro:end}
 
@@ -72,7 +72,7 @@
 \VAR{chapters}
 
 %% ---- 8. Results and conclusions ------------------------------------------------------------------
-\rtuunnumchapter{\VAR{s.concl}}\label{rtu:concl:begin}
+\rtuunnumchapter{\VAR{s.concl}}\rtufollow{conclusions}\label{rtu:concl:begin}
 \VAR{concl}
 \label{rtu:concl:end}\label{rtu:bodyend}
 

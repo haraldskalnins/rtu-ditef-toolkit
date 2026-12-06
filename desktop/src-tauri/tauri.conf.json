@@ -14,7 +14,9 @@
         "label": "main",
         "title": "RTU Thesis Editor",
         "width": 1280,
-        "height": 850
+        "height": 850,
+        "minWidth": 640,
+        "minHeight": 430
       }
     ],
     "security": {
@@ -22,20 +24,11 @@
     }
   },
   "bundle": {
-    "active": false,
-    "resources": {
-      "../../thesis.schema.json": "engine/thesis.schema.json",
-      "../../thesis.yaml": "engine/thesis.yaml",
-      "../../refs.bib": "engine/refs.bib",
-      "../../figures/": "engine/figures/",
-      "../../rtu.cls": "engine/rtu.cls",
-      "../../drawing_frame.tex": "engine/drawing_frame.tex",
-      "../../templates/": "engine/templates/",
-      "../../rtu_build.py": "engine/rtu_build.py",
-      "../../rtu_desktop.py": "engine/rtu_desktop.py",
-      "../../rtu_render.py": "engine/rtu_render.py",
-      "../../rtu_text.py": "engine/rtu_text.py",
-      "../../rtu_validator.py": "engine/rtu_validator.py"
-    }
+    "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ]
   }
 }

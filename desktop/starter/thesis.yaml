@@ -1,0 +1,190 @@
+# ============================================================================================
+#  RTU DITEF study-completion work -- sample thesis.yaml (DEMO CONTENT, replace with your own)
+#  Inline syntax in any text:  [@key]  [@key, 16. lpp.]  [@a; @b]  @key (narrative)
+#                              {fig:id} {tab:id} {eq:id} {app:id} {sec:id} {dwg:id}
+#                              **bold**  *italic*  `code`  $math$  ~ (non-breaking space)
+# ============================================================================================
+meta:
+  demo: true                   # remove: downgrades the minimum-page-count error to a warning
+  work_type: bachelor            # bachelor | master | diploma | qualification
+  language: lv                   # lv | en
+  citation_style: author-year    # author-year (preferred) | numeric  (numeric only if the programme demands it)
+  bibliography: refs.bib
+  title: KARSTĀ ŪDENS CIRKULĀCIJAS CAURUĻVADU SILTUMA ZUDUMU ANALĪZE DAUDZDZĪVOKĻU ĒKĀ
+  author: {name: Jānis Bērziņš, student_id: 231RDA000, gender: m}      # gender: m | f
+  program_level: akadēmiskā bakalaura
+  program: Datorsistēmas
+  institute: Datorzinātnes un informācijas tehnoloģijas fakultāte
+  supervisor: {degree: Dr. sc. ing., position: asoc. prof., name: Anna Ozola}
+  year: 2026
+
+annotation:
+  keywords: [cauruļvadu siltuma zudumi, karstā ūdens cirkulācija, siltumizolācija]
+  text: |
+    Karstā ūdens cirkulācijas sistēmās daudzdzīvokļu ēkās rodas ievērojami siltuma zudumi, kas
+    palielina enerģijas patēriņu. Bakalaura darba mērķis ir novērtēt cirkulācijas cauruļvadu siltuma
+    zudumus un noteikt siltumizolācijas ietekmi uz tiem. Darbā apskatīta siltuma zudumu aprēķina
+    metodika, veikti temperatūras mērījumi un salīdzināti rezultāti ar izolāciju un bez tās. Iegūtie
+    rezultāti rāda, ka kvalitatīva siltumizolācija būtiski samazina temperatūras kritumu cauruļvada garumā.
+
+abstract:
+  keywords: [heat losses, hot water circulation, thermal insulation, building services]
+  text: |
+    Hot water circulation systems in multi-apartment buildings cause considerable heat losses that
+    increase energy consumption. The aim of the bachelor's thesis is to evaluate the heat losses of
+    circulation pipelines and to determine the effect of thermal insulation on them. The work reviews
+    the heat loss calculation method, presents temperature measurements and compares the results
+    with and without insulation. The results show that high-quality thermal insulation significantly
+    reduces the temperature drop along the pipeline.
+
+abbreviations:
+  KŪ: karstais ūdens
+  SDK: siltuma zudumu aprēķina koeficients
+
+introduction:
+  content:
+    - >-
+      Karstā ūdens (KŪ) apgāde daudzdzīvokļu ēkās prasa nepārtrauktu cirkulāciju, lai ūdens temperatūra
+      pie izplūdes vietām būtu pietiekama. Cirkulācijas cauruļvados rodas siltuma zudumi, kas var veidot
+      būtisku daļu no kopējā siltumenerģijas patēriņa ēkā [@Kreslins2010]. Tāpēc šo zudumu precīza
+      novērtēšana ir aktuāla gan jaunbūvēs, gan renovējamās ēkās.
+    - >-
+      Darba mērķis ir novērtēt KŪ cirkulācijas cauruļvadu siltuma zudumus un noteikt siltumizolācijas
+      ietekmi uz tiem. Mērķa sasniegšanai izvirzīti šādi uzdevumi:
+    - type: list
+      style: arabic_paren
+      items:
+        - izpētīt siltuma zudumu cēloņus un aprēķina metodiku,
+        - veikt temperatūras mērījumus cauruļvadā ar siltumizolāciju un bez tās,
+        - apstrādāt iegūtos datus un salīdzināt rezultātus.
+    - >-
+      Darba 1. nodaļā aprakstīts teorētiskais pamatojums un aprēķina metode, 2. nodaļā – mērījumu
+      rezultāti un to apstrāde. Pielikumos ievietoti mērījumu dati un datu apstrādes programmas kods.
+
+chapters:
+  - title: Teorētiskais pamatojums
+    id: theory
+    sections:
+      - title: Siltuma zudumu cēloņi
+        id: causes
+        content:
+          - >-
+            Siltuma zudumi cirkulācijas cauruļvados rodas siltuma pārneses dēļ starp ūdeni caurulē un
+            apkārtējo vidi. Zudumu apjoms atkarīgs no ūdens un apkārtējā gaisa temperatūras starpības,
+            cauruļvada diametra un siltumizolācijas īpašībām. Kā norāda @Kreslins2010, nepietiekama
+            izolācija ir viens no biežākajiem enerģijas pārtēriņa iemesliem inženiersistēmās. Zudumu
+            sadalījums pa dažādiem avotiem parādīts {fig:sources} attēlā, bet pētījuma metodes
+            apkopotas literatūrā [@Zicans2001]. Turpmāk tekstā siltuma zudumu aprēķina koeficients
+            (SDK) tiek lietots kā vienots apzīmējums. Līdzīgi jautājumi aplūkoti arī citos pētījumos
+            [@Senfelde2014; @Haritonovs2010; @Merkuryev2009; @Ivanov2020].
+          - type: figure
+            id: sources
+            file: figures/temperature_drop.png
+            width: 0.75
+            caption: Temperatūras izmaiņas cauruļvada garumā
+            source: {mode: modified, cite: Kreslins2010}
+            note: Dati ilustratīvi
+      - title: Aprēķina metode
+        id: method
+        content:
+          - >-
+            Siltuma zudumus vienam cauruļvada metram aprēķina, izmantojot formulu {eq:loss}, kurā
+            ņemta vērā temperatūru starpība starp ūdeni un apkārtējo vidi. Rezultāti tiek salīdzināti
+            ar normatīvajām vērtībām, kas apkopotas {tab:norms} tabulā, un tālāk izmantoti 2. nodaļā
+            veiktajā analīzē. Aprēķina precizitāte lielā mērā atkarīga no izolācijas biezuma un
+            materiāla siltumvadītspējas, tāpēc mērījumu laikā šie lielumi tika fiksēti atsevišķi.
+          - type: equation
+            id: loss
+            tex: 'q_{l} = k_{l} \times \left(t_{u} - t_{a}\right)'
+            where:
+              - {sym: 'q_{l}', desc: 'siltuma zudumi uz cauruļvada garuma metru, W/m'}
+              - {sym: 'k_{l}', desc: 'lineārais siltuma caurlaidības koeficients, W/(m·K)'}
+              - {sym: 't_{u}', desc: 'ūdens temperatūra, °C'}
+              - {sym: 't_{a}', desc: 'apkārtējā gaisa temperatūra, °C'}
+          - type: table
+            id: norms
+            caption: Siltuma zudumu salīdzinājums
+            columns:
+              - {title: Izolācija, align: l}
+              - {title: Biezums (mm), align: c}
+              - {title: Zudumi (W/m), align: c}
+              - {title: Piezīme, align: j, width: 0.4}
+            rows:
+              - [Bez izolācijas, "0", "48,5", Augstākie zudumi pārbaudītajā posmā]
+              - [Minerālvate, "30", "12,3", Ieteicamais risinājums šādai sistēmai]
+            note: Dati ilustratīvi
+
+  - title: Praktiskā daļa
+    id: practice
+    sections:
+      - title: Mērījumu rezultāti
+        id: results
+        content:
+          - >-
+            Mērījumi veikti diviem cauruļvada posmiem – ar siltumizolāciju un bez tās. Sistēmas
+            principiālā shēma dota {dwg:scheme} rasējumu lapā. Temperatūra tika fiksēta ik pēc desmit
+            metriem, un rezultāti apkopoti pielikumā ({app:data}). Salīdzinājums rāda, ka izolētajā
+            posmā temperatūras kritums ir ievērojami mazāks nekā neizolētajā posmā, kas apstiprina
+            teorētiskajā daļā izdarītos secinājumus par izolācijas nozīmi. Mērījumu laikā ārējā
+            gaisa temperatūra un cirkulācijas plūsma tika uzturētas nemainīgas, bet katrs mērījums atkārtots
+            vairākas reizes, lai samazinātu nejaušu kļūdu ietekmi uz gala rezultātu.
+          - 'Rezultātu apstrādes posmi bija šādi:'
+          - type: list
+            style: letter_paren
+            items:
+              - mērījumu datu ievade un pārbaude,
+              - vidējo vērtību aprēķins katram posmam,
+              - rezultātu salīdzināšana un grafiska attēlošana.
+      - title: Datu apstrāde
+        id: processing
+        content:
+          - >-
+            Datu apstrādei izmantota Python programma, kuras galvenā daļa dota pielikumā ({app:code}).
+            Programma nolasa mērījumu failu, aprēķina vidējo temperatūras kritumu katram posmam un
+            izvada rezultātus tabulas veidā. Tādējādi aprēķinu var viegli atkārtot citiem cauruļvadu
+            posmiem, mainot tikai ieejas datus. Lai pārbaudītu rezultātu pareizību, iegūtās vērtības
+            tika salīdzinātas ar rokas aprēķinu pēc formulas {eq:loss}, un būtiskas atšķirības netika konstatētas.
+          - type: code
+            intro: 'Temperatūras krituma aprēķina fragments:'
+            code: |
+              def drop(temps):
+                  return temps[0] - temps[-1]
+
+conclusions:
+  content:
+    - >-
+      Darba mērķis – novērtēt siltuma zudumus KŪ cirkulācijas cauruļvados – ir sasniegts. Teorētiskajā daļā
+      apkopota aprēķina metodika, bet praktiskajā daļā veikti mērījumi un salīdzināti divi cauruļvada posmi.
+    - >-
+      Galvenais secinājums ir tāds, ka siltumizolācija būtiski samazina temperatūras kritumu un siltuma zudumus.
+      Turpmākajos pētījumos ieteicams analizēt arī ekonomisko atmaksāšanās laiku dažādiem izolācijas materiāliem.
+
+appendices:
+  - id: data
+    title: Mērījumu dati
+    content:
+      - Pielikumā dots mērījumu datu fragments ({tab:rawdata}).
+      - type: table
+        id: rawdata
+        caption: Temperatūras mērījumi
+        columns:
+          - {title: Garums (m), align: c}
+          - {title: Ar izolāciju (°C), align: c}
+          - {title: Bez izolācijas (°C), align: c}
+        rows:
+          - ["0", "62,0", "62,0"]
+          - ["10", "58,0", "54,0"]
+  - id: code
+    title: Datu apstrādes programmas kods
+    content:
+      - Pielikumā dots programmas pirmkods, kas izmantots temperatūras krituma aprēķinam.
+      - type: code
+        code: |
+          import csv
+
+          def drop(temps):
+              return temps[0] - temps[-1]
+
+drawings:
+  - id: scheme
+    title: KŪ cirkulācijas sistēmas principiālā shēma

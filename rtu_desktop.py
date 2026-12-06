@@ -11,13 +11,10 @@ import tempfile
 import time
 
 import yaml
-from jsonschema import Draft7Validator
+from yaml.constructor import ConstructorError
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from rtu_build import LATEXMK, ROOT, package, write_tex
-from rtu_render import WORK_TYPES
-from rtu_validator import post_validate, pre_validate, read_labels
-
-SCHEMA = Draft7Validator(json.loads((ROOT / "thesis.schema.json").read_text(encoding="utf-8")))
+ROOT = Path(__file__).resolve().parent
 
 
 def issue(phase, message, severity="error", **extra):
@@ -30,35 +27,106 @@ def fail(message, phase="project"):
 
 def inside(root, name):
     parts = Path(name)
-    if parts.is_absolute() or parts.drive or ".." in parts.parts or "\\" in name:
+    if not parts.parts or parts.is_absolute() or parts.drive or ".." in parts.parts or "\\" in name:
         raise ValueError(f"Use a project-relative path: {name}")
     path = root / parts
-    if not path.resolve().is_relative_to(root.resolve()):
+    try:
+        resolved = path.resolve()
+    except RuntimeError as exc:
+        raise ValueError(f"Unable to resolve project path: {name}") from exc
+    if not resolved.is_relative_to(root.resolve()):
         raise ValueError(f"Path leaves the project: {name}")
     return path
 
 
-def parse(text):
+class DesktopYamlLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        keys = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                key = None
+            elif isinstance(key_node, ScalarNode):
+                key = self.construct_object(key_node)
+                if not isinstance(key, str):
+                    raise ConstructorError(None, None, "Mapping keys must be strings", key_node.start_mark)
+            else:
+                raise ConstructorError(None, None, "Mapping keys must be strings", key_node.start_mark)
+            if key in keys:
+                raise ConstructorError(None, None, "Duplicate mapping key", key_node.start_mark)
+            keys.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def check_yaml_aliases(value):
+    parents, sizes = set(), {}
+
+    def expanded_size(node):
+        if isinstance(node, MappingNode):
+            children = (child for pair in node.value for child in pair)
+        elif isinstance(node, SequenceNode):
+            children = iter(node.value)
+        else:
+            return 1
+        identity = id(node)
+        if identity in parents:
+            raise ValueError("Recursive YAML aliases are unsupported")
+        if identity in sizes:
+            return sizes[identity]
+        parents.add(identity)
+        size = 1
+        for child in children:
+            size += expanded_size(child)
+            if size > 250_000:
+                raise ValueError("Expanded YAML document is too large")
+        parents.remove(identity)
+        sizes[identity] = size
+        return size
+
+    expanded_size(value)
+
+
+def load_yaml(text):
+    loader = None
     try:
-        data = yaml.safe_load(text)
+        loader = DesktopYamlLoader(text)
+        node = loader.get_single_node()
+        check_yaml_aliases(node)
+        data = loader.construct_document(node) if node is not None else None
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         location = dict(line=mark.line + 1, column=mark.column + 1) if mark else {}
         return None, [issue("yaml", getattr(exc, "problem", None) or exc, **location)]
-    diagnostics = [
-        issue("schema", error.message, path="/" + "/".join(
-            str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path
-        ))
-        for error in SCHEMA.iter_errors(data)
-    ]
-    return data, diagnostics
+    except (ValueError, RecursionError) as exc:
+        return None, [issue("yaml", exc)]
+    finally:
+        if loader is not None:
+            loader.dispose()
+    return data, []
+
+
+def parse(text):
+    from jsonschema import Draft7Validator
+
+    data, diagnostics = load_yaml(text)
+    if diagnostics:
+        return data, diagnostics
+    schema = Draft7Validator(json.loads((ROOT / "thesis.schema.json").read_text(encoding="utf-8")))
+    try:
+        return data, [
+            issue("schema", error.message, path="".join(
+                "/" + str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path
+            ))
+            for error in schema.iter_errors(data)
+        ]
+    except RecursionError:
+        return None, [issue("schema", "YAML nesting is too deep")]
 
 
 def bib_name(data):
     return data["meta"].get("bibliography", "refs.bib")
 
 
-def sync(root, stage, yaml_path, name, request):
+def sync(root, stage, yaml_path, name, assets, request):
     stage.mkdir(parents=True, exist_ok=True)
     desired = {}
     for folder, dirs, files in os.walk(root):
@@ -72,59 +140,87 @@ def sync(root, stage, yaml_path, name, request):
                 file == "sample_output.pdf" or not path.is_file()):
                 continue
             relative = path.relative_to(root).as_posix()
-            desired[relative] = path.read_bytes()
-    if name == request["bibPath"] and (inside(root, name).is_file() or request["bib"]):
-        desired[name] = request["bib"].encode()
+            desired[relative] = path
+    for asset in assets:
+        path = inside(root, asset)
+        if path.is_file():
+            desired[path.relative_to(root).as_posix()] = path
+
+    bib = inside(root, name)
+    if Path(name) == Path(request["bibPath"]) and (bib.is_file() or request["bib"]):
+        desired[bib.relative_to(root).as_posix()] = request["bib"].encode()
     for resource in ("rtu.cls", "drawing_frame.tex"):
-        desired[resource] = (ROOT / resource).read_bytes()
-    for path in stage.rglob("*"):
+        desired[resource] = ROOT / resource
+
+    # Delete stale files before updates and remove a stale directory when the
+    # source project has replaced it with a file.
+    for path in sorted(stage.rglob("*"), key=lambda entry: len(entry.parts), reverse=True):
         rel = path.relative_to(stage)
-        if rel.parts[0] != "build" and path.is_file() and rel.as_posix() not in desired:
+        if rel.parts[0] == "build":
+            continue
+        if path.is_symlink() or (path.is_file() and rel.as_posix() not in desired):
             path.unlink()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+
     digest = hashlib.sha256()
-    for name, content in sorted(desired.items()):
+    for name, source in sorted(desired.items()):
         path = inside(stage, name)
         path.parent.mkdir(parents=True, exist_ok=True)
+        content = source.read_bytes() if isinstance(source, Path) else source
         if not path.exists() or path.read_bytes() != content:
             path.write_bytes(content)
         digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
     digest.update(request["yaml"].encode())
-    for name in ("PATH", "TEXINPUTS", "BIBINPUTS"):
-        digest.update(os.environ.get(name, "").encode() + b"\0")
-    for path in [*ROOT.glob("rtu_*.py"), ROOT / "templates/main.tex.j2"]:
+    for path in [*sorted(ROOT.glob("rtu_*.py")), ROOT / "templates/main.tex.j2"]:
         digest.update(path.read_bytes())
-    for executable in ("xelatex", "latexmk", "biber"):
+    return digest.hexdigest()
+
+
+def tex_toolchain_fingerprint():
+    digest = hashlib.sha256()
+    for name in ("PATH", "TEXINPUTS", "BIBINPUTS", "TEXMFCNF"):
+        digest.update(os.environ.get(name, "").encode() + b"\0")
+    for executable in ("xelatex", "latexmk", "biber", "xdvipdfmx"):
         path = shutil.which(executable)
         if path:
             stat = Path(path).stat()
-            digest.update(f"{path}:{stat.st_mtime_ns}:{stat.st_size}".encode())
+            digest.update(f"{path}:{stat.st_mtime_ns}:{stat.st_size}".encode() + b"\0")
     return digest.hexdigest()
 
 
 def validate_assets(data, root):
     name = bib_name(data)
-    if not name or Path(name).parts[0] in {"build", "rtu.cls", "drawing_frame.tex"}:
-        raise ValueError("Choose a bibliography file outside the build directory")
-    inside(root, name)
+    if not name or not Path(name).parts:
+        raise ValueError("Choose a project-relative bibliography file")
+    assets = {name}
     for drawing in data.get("drawings", []):
         if drawing.get("file"):
-            inside(root, drawing["file"])
+            assets.add(drawing["file"])
 
-    def section(node, depth=0):
-        if depth > 2:
+    def section(node, depth=None):
+        if depth is not None and depth > 2:
             raise ValueError("RTU permits up to three heading levels")
         for block in node.get("content", []):
             if isinstance(block, dict) and block.get("type") == "figure" and block.get("file"):
-                inside(root, block["file"])
+                assets.add(block["file"])
             if isinstance(block, dict) and block.get("type") == "table":
                 if any(len(row) != len(block["columns"]) for row in block["rows"]):
                     raise ValueError("Each table row must match the number of columns")
-        for child in node.get("sections", []):
-            section(child, depth + 1)
+        if depth is not None:
+            for child in node.get("sections", []):
+                section(child, depth + 1)
 
-    for node in [data["introduction"], data["conclusions"], *data["chapters"],
-                 *data.get("appendices", [])]:
+    for node in [data["introduction"], data["conclusions"], *data.get("appendices", [])]:
         section(node)
+    for chapter in data["chapters"]:
+        section(chapter, 0)
+
+    for name in assets:
+        if Path(name).parts and Path(name).parts[0].casefold() in {"build", "rtu.cls", "drawing_frame.tex"}:
+            raise ValueError(f"Project file path is reserved: {name}")
+        inside(root, name)
+    return assets
 
 
 def wait_for_tex(process, deadline):
@@ -161,7 +257,7 @@ def wait_for_tex(process, deadline):
 def stop_tex(process):
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                       capture_output=True, check=False)
+                       capture_output=True, check=False, creationflags=subprocess.CREATE_NO_WINDOW)
         if process.poll() is None:
             process.kill()
     else:
@@ -173,23 +269,36 @@ def stop_tex(process):
 
 
 def compile_document(data, stage, fingerprint):
+    from rtu_build import LATEXMK, write_tex
+    from rtu_validator import read_labels
+
     build = stage / "build"
     pdf = build / "thesis.pdf"
     aux = build / "thesis.aux"
     log = build / "thesis.log"
     key = build / "preview.key"
-    if key.exists() and key.read_text() == fingerprint and pdf.is_file() and aux.is_file() and log.is_file():
+    toolchain = tex_toolchain_fingerprint()
+    expected_key = f"{toolchain} {fingerprint}"
+    previous_key = key.read_text(encoding="utf-8", errors="replace") if key.is_file() else ""
+    if previous_key == expected_key and pdf.is_file() and aux.is_file() and log.is_file():
         return
     key.unlink(missing_ok=True)
+    # latexmk uses file dependencies and timestamps to decide whether to run.
+    # A TeX binary or search path changing does not update those dependencies.
+    force = pdf.is_file() and previous_key.partition(" ")[0] != toolchain
     pages = read_labels(aux).get("rtu:bodyend", 0)
     deadline = time.monotonic() + 300
     for _ in range(3):
         write_tex(data, pages, stage)
-        args = [LATEXMK[0], "-norc", *LATEXMK[1:], "-no-shell-escape", "build/thesis.tex"]
+        args = [LATEXMK[0], "-norc", *LATEXMK[1:], "-no-shell-escape"]
+        if force:
+            args.append("-g")
+            force = False
+        args.append("build/thesis.tex")
         with (build / "latexmk.out").open("wb") as output:
             process = subprocess.Popen(args, cwd=stage, stdout=output, stderr=subprocess.STDOUT,
                                        start_new_session=os.name != "nt",
-                                       creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             try:
                 status = wait_for_tex(process, deadline)
             except (TimeoutError, KeyboardInterrupt):
@@ -203,7 +312,7 @@ def compile_document(data, stage, fingerprint):
             raise ValueError("\n".join(errors[:12]) or f"latexmk exited with status {status}")
         actual = read_labels(aux).get("rtu:bodyend")
         if actual and actual == pages and pdf.is_file():
-            key.write_text(fingerprint)
+            key.write_text(expected_key, encoding="utf-8")
             return
         pages = actual or 0
     raise ValueError("The annotation page count did not converge")
@@ -212,20 +321,23 @@ def compile_document(data, stage, fingerprint):
 def run(request):
     path = Path(request["path"])
     root = path.parent
-    data, diagnostics = parse(request["yaml"])
     if request["mode"] == "inspect":
+        data, _ = load_yaml(request["yaml"])
         # Opening a broken document still allows editing and repair.
         try:
-            name = bib_name(data) if data else bib_name(yaml.safe_load(request["yaml"]))
+            name = bib_name(data)
             if not isinstance(name, str) or not name or name == ".":
                 raise ValueError("Invalid bibliography path")
             inside(root, name)
-        except (ValueError, KeyError, TypeError, yaml.YAMLError):
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
             name = None
         return dict(bibPath=name)
+
+    from rtu_validator import pre_validate
+    data, diagnostics = parse(request["yaml"])
     if diagnostics:
         return dict(pdf=False, diagnostics=diagnostics)
-    validate_assets(data, root)
+    assets = validate_assets(data, root)
     name = bib_name(data)
     stage = Path(request["workspace"])
     if request["mode"] == "validate":
@@ -233,16 +345,16 @@ def run(request):
             validation = Path(scratch)
             source = inside(root, name)
             bibliography = inside(validation, name)
-            if source.is_file() or (request["bib"] and name == request["bibPath"]):
+            if source.is_file() or (request["bib"] and Path(name) == Path(request["bibPath"])):
                 bibliography.parent.mkdir(parents=True, exist_ok=True)
-                if name == request["bibPath"]:
+                if Path(name) == Path(request["bibPath"]):
                     bibliography.write_bytes(request["bib"].encode())
                 else:
                     shutil.copyfile(source, bibliography)
             # Other RTU input checks need the real project files.
             issues = pre_validate(data, root, bibliography=bibliography)
         return dict(pdf=False, diagnostics=rtu_issues("rtu", issues))
-    fingerprint = sync(root, stage, path, name, request)
+    fingerprint = sync(root, stage, path, name, assets, request)
     diagnostics = rtu_issues("rtu", pre_validate(data, stage))
     if any(item["severity"] == "error" for item in diagnostics):
         return dict(pdf=False, diagnostics=diagnostics)
@@ -250,16 +362,31 @@ def run(request):
         compile_document(data, stage, fingerprint)
     except (OSError, ValueError) as exc:
         return dict(pdf=False, diagnostics=[*diagnostics, issue("latex", exc)])
+    from pypdf.errors import PdfReadError
+    from rtu_build import package
+    from rtu_render import WORK_TYPES
+    from rtu_validator import post_validate
+
     build = stage / "build"
-    checks, _ = post_validate(data, build / "thesis.pdf", build / "thesis.aux",
-                              build / "thesis.log", WORK_TYPES[data["meta"]["work_type"]])
+    try:
+        checks, _ = post_validate(data, build / "thesis.pdf", build / "thesis.aux",
+                                  build / "thesis.log", WORK_TYPES[data["meta"]["work_type"]])
+    except (PdfReadError, IndexError) as exc:
+        (build / "preview.key").unlink(missing_ok=True)
+        (build / "thesis.pdf").unlink(missing_ok=True)
+        return dict(pdf=False, diagnostics=[*diagnostics, issue("pdf", exc)])
     diagnostics.extend(rtu_issues("pdf", checks))
     if request["mode"] == "export":
         if any(item["severity"] == "error" for item in diagnostics):
             return dict(pdf=False, diagnostics=diagnostics)
-        shutil.rmtree(build / "ortus", ignore_errors=True)
+        ortus = build / "ortus"
+        if ortus.exists():
+            shutil.rmtree(ortus)
         if request.get("packageOrtus", True):
-            package(data, stage, report_to=sys.stderr)
+            try:
+                package(data, stage, report_to=sys.stderr)
+            except PdfReadError as exc:
+                return dict(pdf=False, diagnostics=[*diagnostics, issue("export", exc)])
     return dict(pdf=True, diagnostics=diagnostics)
 
 

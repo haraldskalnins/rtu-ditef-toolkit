@@ -60,7 +60,7 @@
         "type": {"enum": ["p", "list", "figure", "table", "equation", "code", "raw"]},
         "text": {"type": "string"}, "tex": {"type": "string"}, "id": {"type": "string"},
         "file": {"type": "string"}, "caption": {"type": "string"}, "note": {"type": "string"},
-        "intro": {"type": "string"}, "code": {"type": "string"},
+        "intro": {"type": "string"}, "code": {"type": "string"}, "punct": {"type": "string"},
         "source": {"$ref": "#/definitions/source"},
         "items": {"$ref": "#/definitions/listItems"},
         "style": {"$ref": "#/definitions/listStyle"},

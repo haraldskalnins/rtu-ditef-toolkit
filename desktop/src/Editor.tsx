@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import * as monaco from 'monaco-editor';
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
+import 'monaco-editor/esm/vs/editor/edcore.main.js';
+import 'monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js';
 import { configureMonacoYaml } from 'monaco-yaml';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
 import YamlWorker from './yaml.worker?worker';
@@ -8,12 +10,15 @@ import type { Diagnostic, Snapshot } from './engine';
 
 type DocumentName = 'yaml' | 'bib';
 export type Jump = { line: number; column: number };
+const fullText = (model: monaco.editor.ITextModel) =>
+  model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true);
 
 self.MonacoEnvironment = {
   getWorker: (_moduleId, label) => label === 'yaml' ? new YamlWorker() : new EditorWorker(),
 };
 
 configureMonacoYaml(monaco, {
+  yamlVersion: '1.1',
   enableSchemaRequest: false,
   format: { enable: false },
   schemas: [{ uri: 'rtu://schema/thesis.schema.json', fileMatch: ['**/thesis.yaml'], schema }],
@@ -38,10 +43,11 @@ interface Props {
   diagnostics: Diagnostic[];
   jump: Jump | null;
   readOnly: boolean;
+  onCursorLine: (line: number) => void;
   onChange: (tab: DocumentName, text: string) => void;
 }
 
-export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onChange }: Props) {
+export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onChange, onCursorLine }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const models = useRef<Record<DocumentName, monaco.editor.ITextModel> | null>(null);
@@ -77,9 +83,14 @@ export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onC
     views.current = {};
     const listeners = (['yaml', 'bib'] as const).map((name) =>
       projectModels[name].onDidChangeContent(() => {
-        if (!syncing.current) change.current(name, projectModels[name].getValue());
+        if (!syncing.current) change.current(name, fullText(projectModels[name]));
       }),
     );
+    listeners.push(editor.onDidChangeCursorPosition(({ position }) => {
+      if (!syncing.current && editor.getModel() === projectModels.yaml) {
+        onCursorLine(position.lineNumber);
+      }
+    }));
     return () => {
       listeners.forEach((listener) => listener.dispose());
       editor.dispose();
@@ -95,7 +106,7 @@ export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onC
     syncing.current = true;
     for (const name of ['yaml', 'bib'] as const) {
       const model = models.current[name];
-      if (model.getValue() !== snapshot[name]) model.setValue(snapshot[name]);
+      if (fullText(model) !== snapshot[name]) model.setValue(snapshot[name]);
     }
     syncing.current = false;
   }, [snapshot]);
@@ -109,7 +120,8 @@ export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onC
     const view = views.current[tab];
     if (view) editor.restoreViewState(view);
     currentTab.current = tab;
-  }, [tab]);
+    if (tab === 'yaml') onCursorLine(editor.getPosition()?.lineNumber ?? 1);
+  }, [tab, onCursorLine]);
 
   useEffect(() => {
     const model = models.current?.yaml;

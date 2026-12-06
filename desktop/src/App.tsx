@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ask, open, save } from '@tauri-apps/plugin-dialog';
-import Editor, { type Jump } from './Editor';
-import PdfPreview from './PdfPreview';
+import type { Jump } from './Editor';
 import { getOutline } from './outline';
 import { hasErrors, runEngine, type Diagnostic, type Project, type Snapshot, type ToolStatus } from './engine';
 
-type Draft = Snapshot & { revision: number };
+const Editor = lazy(() => import('./Editor'));
+const PdfPreview = lazy(() => import('./PdfPreview'));
 
-const emptyDraft: Draft = { revision: 0, yaml: '', bib: '' };
+type Draft = Snapshot & { revision: number; sessionId: number };
+type Preview = { revision: number; draftRevision: number; outline: ReturnType<typeof getOutline> };
+type Toolchain = { python: string | null; texBin: string | null };
+
+const emptyDraft: Draft = { revision: 0, sessionId: 0, yaml: '', bib: '' };
 const fileName = (path: string) => path.split(/[/\\]/).pop() || path;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -19,17 +23,21 @@ export default function App() {
   const [tab, setTab] = useState<'yaml' | 'bib'>('yaml');
   const [jump, setJump] = useState<Jump | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
-  const [previewRevision, setPreviewRevision] = useState<number | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [lastPreviewRequest, setLastPreviewRequest] = useState<number | null>(null);
   const [validating, setValidating] = useState(false);
   const [building, setBuilding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [trusted, setTrusted] = useState(false);
+  const [followCursor, setFollowCursor] = useState(true);
+  const [cursorLine, setCursorLine] = useState(1);
   const [autoPreview, setAutoPreview] = useState(true);
   const [showSetup, setShowSetup] = useState(false);
   const [toolStatus, setToolStatus] = useState<ToolStatus[]>([]);
   const [message, setMessage] = useState('');
   const [python, setPython] = useState('');
   const [texBin, setTexBin] = useState('');
+  const [toolchainLoaded, setToolchainLoaded] = useState(false);
   const [setupVersion, setSetupVersion] = useState(0);
   const revision = useRef(0);
   const latest = useRef(emptyDraft);
@@ -37,12 +45,21 @@ export default function App() {
   const buildingRef = useRef(false);
   const busyRef = useRef(false);
   const dirtyRef = useRef(false);
-  const allowClose = useRef(false);
-  const validateRequest = useRef(0);
+  const confirmingClose = useRef(false);
+  const validatingRef = useRef(false);
+  const pendingValidation = useRef<(() => Promise<void>) | null>(null);
   const builtOrQueued = useRef<number | null>(null);
+  const compileDiagnosticsRevision = useRef<number | null>(null);
 
   const dirty = project !== null && (project.yaml !== draft.yaml || project.bib !== draft.bib);
-  const outline = useMemo(() => getOutline(draft.yaml), [draft.yaml]);
+  const deferredYaml = useDeferredValue(draft.yaml);
+  const outline = useMemo(() => getOutline(deferredYaml), [deferredYaml]);
+  const outlineCurrent = deferredYaml === draft.yaml;
+
+  const activeSection = outlineCurrent && outline.filter((entry) => entry.firstLine <= cursorLine && cursorLine <= entry.lastLine).at(-1);
+  const followDestination = followCursor && tab === 'yaml' && activeSection &&
+    preview?.outline.some((entry) => entry.destination === activeSection.destination && entry.title === activeSection.title)
+    ? `rtu-follow-${activeSection.destination}` : null;
 
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
 
@@ -57,20 +74,41 @@ export default function App() {
   useEffect(() => { void refreshToolchain(); }, [refreshToolchain]);
 
   useEffect(() => {
+    void invoke<Toolchain>('get_toolchain').then((settings) => {
+      setPython(settings.python ?? '');
+      setTexBin(settings.texBin ?? '');
+      setToolchainLoaded(true);
+    }).catch((error: unknown) => setMessage(errorText(error)));
+  }, []);
+
+  useEffect(() => {
     const window = getCurrentWindow();
     const listener = window.onCloseRequested(async (event) => {
-      if (!dirtyRef.current || allowClose.current) return;
-      event.preventDefault();
-      if (await ask('Close this project and discard unsaved changes?', { title: 'Unsaved changes', kind: 'warning' })) {
-        allowClose.current = true;
-        await window.close();
+      if (confirmingClose.current) {
+        event.preventDefault();
+        return;
+      }
+      if (!dirtyRef.current) return;
+      confirmingClose.current = true;
+      try {
+        const discard = await ask('Close this project and discard unsaved changes?', {
+          title: 'Unsaved changes',
+          kind: 'warning',
+        });
+        if (!discard) event.preventDefault();
+      } catch (error) {
+        event.preventDefault();
+        setMessage(errorText(error));
+      } finally {
+        confirmingClose.current = false;
       }
     });
+    void listener.catch((error: unknown) => setMessage(errorText(error)));
     return () => { void listener.then((unlisten) => unlisten()).catch(() => undefined); };
   }, []);
 
-  const publishDraft = useCallback((snapshot: Snapshot) => {
-    const next = { ...snapshot, revision: ++revision.current };
+  const publishDraft = useCallback((snapshot: Snapshot, sessionId = latest.current.sessionId) => {
+    const next = { ...snapshot, sessionId, revision: ++revision.current };
     latest.current = next;
     pending.current = null;
     setDraft(next);
@@ -89,15 +127,20 @@ export default function App() {
       while (pending.current) {
         const job = pending.current;
         pending.current = null;
+        const buildRevision = ++revision.current;
+        setLastPreviewRequest(buildRevision);
         try {
-          const result = await runEngine(job, job.revision, 'preview', true);
+          const result = await runEngine(job, job.sessionId, buildRevision, 'preview', true);
           if (job.revision !== latest.current.revision) continue;
+          compileDiagnosticsRevision.current = job.revision;
           setDiagnostics(result.diagnostics);
-          if (result.pdf) setPreviewRevision(job.revision);
-          else builtOrQueued.current = null;
+          if (result.pdf) {
+            setPreview({ revision: buildRevision, draftRevision: job.revision, outline: getOutline(job.yaml) });
+          } else builtOrQueued.current = null;
         } catch (error) {
           if (job.revision === latest.current.revision) {
-            setMessage(errorText(error));
+            compileDiagnosticsRevision.current = job.revision;
+            setDiagnostics([{ phase: 'engine', severity: 'error', message: errorText(error) }]);
             builtOrQueued.current = null;
           }
         }
@@ -108,34 +151,58 @@ export default function App() {
     }
   }, []);
 
+  const queueValidation = useCallback(async (validate: () => Promise<void>) => {
+    pendingValidation.current = validate;
+    if (validatingRef.current) return;
+    validatingRef.current = true;
+    try {
+      while (pendingValidation.current) {
+        const job = pendingValidation.current;
+        pendingValidation.current = null;
+        await job();
+      }
+    } finally {
+      validatingRef.current = false;
+    }
+  }, []);
+
   const projectPath = project?.path;
   useEffect(() => {
-    if (!projectPath) return;
+    if (!projectPath || busy) {
+      setValidating(false);
+      return;
+    }
     let active = true;
     let previewTimer: ReturnType<typeof setTimeout>;
-    const ticket = ++validateRequest.current;
     const eligibleAt = performance.now() + 1200;
     setValidating(true);
-    const validationTimer = setTimeout(async () => {
+    const validate = async () => {
       try {
-        const result = await runEngine(draft, draft.revision, 'validate', false);
+        const result = await runEngine(draft, draft.sessionId, draft.revision, 'validate', false);
         if (!active || draft.revision !== latest.current.revision) return;
-        if (builtOrQueued.current !== draft.revision) setDiagnostics(result.diagnostics);
+        if (compileDiagnosticsRevision.current !== draft.revision) {
+          setDiagnostics(result.diagnostics);
+        }
         if (trusted && autoPreview && !hasErrors(result.diagnostics)) {
           previewTimer = setTimeout(() => { void queuePreview(draft); }, Math.max(0, eligibleAt - performance.now()));
         }
       } catch (error) {
-        if (active && draft.revision === latest.current.revision) setMessage(errorText(error));
+        if (active && draft.revision === latest.current.revision &&
+            compileDiagnosticsRevision.current !== draft.revision) {
+          setDiagnostics([{ phase: 'engine', severity: 'error', message: errorText(error) }]);
+        }
       } finally {
-        if (ticket === validateRequest.current && active) setValidating(false);
+        if (active) setValidating(false);
       }
-    }, 400);
+    };
+    const validationTimer = setTimeout(() => { void queueValidation(validate); }, 400);
     return () => {
       active = false;
+      if (pendingValidation.current === validate) pendingValidation.current = null;
       clearTimeout(validationTimer);
       clearTimeout(previewTimer);
     };
-  }, [autoPreview, draft, projectPath, queuePreview, setupVersion, trusted]);
+  }, [autoPreview, busy, draft, projectPath, queuePreview, queueValidation, setupVersion, trusted]);
 
   function edit(document: 'yaml' | 'bib', text: string) {
     setMessage('');
@@ -156,14 +223,16 @@ export default function App() {
       if (typeof path !== 'string') return;
       const loaded = await invoke<Project>(action === 'create' ? 'create_project' : 'open_project', { path });
       setProject(loaded);
-      setPreviewRevision(null);
+      setPreview(null);
+      setLastPreviewRequest(null);
+      setCursorLine(1);
       setTrusted(false);
       setDiagnostics([]);
       setJump(null);
       setTab('yaml');
       setMessage('');
       dirtyRef.current = false;
-      publishDraft({ yaml: loaded.yaml, bib: loaded.bib });
+      publishDraft({ yaml: loaded.yaml, bib: loaded.bib }, loaded.sessionId);
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -173,7 +242,7 @@ export default function App() {
   }
 
   async function saveDraft(snapshot: Draft): Promise<Project | null> {
-    const args = { yaml: snapshot.yaml, bib: snapshot.bib };
+    const args = { yaml: snapshot.yaml, bib: snapshot.bib, sessionId: snapshot.sessionId };
     let saved: Project;
     try {
       saved = await invoke<Project>('save_project', args);
@@ -220,6 +289,25 @@ export default function App() {
     return allowed;
   }
 
+  async function enableCompilation(build: boolean) {
+    if (!project || busyRef.current || buildingRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    let allowed = false;
+    try {
+      allowed = await trustProject();
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+    if (allowed && build) {
+      builtOrQueued.current = null;
+      void queuePreview(latest.current);
+    }
+  }
+
   async function exportProject(packageOrtus: boolean) {
     if (!project || busyRef.current || buildingRef.current) return;
     busyRef.current = true;
@@ -229,10 +317,14 @@ export default function App() {
       const snapshot = latest.current;
       const saved = await saveDraft(snapshot);
       if (!saved) return;
+      const savedRevision = latest.current.revision;
       const exportRevision = ++revision.current;
       setMessage('Building final PDF…');
-      const result = await runEngine({ yaml: saved.yaml, bib: saved.bib }, exportRevision, 'export', true, packageOrtus);
-      if (latest.current.revision === snapshot.revision) setDiagnostics(result.diagnostics);
+      const result = await runEngine({ yaml: saved.yaml, bib: saved.bib }, saved.sessionId, exportRevision, 'export', true, packageOrtus);
+      if (latest.current.revision === savedRevision) {
+        compileDiagnosticsRevision.current = savedRevision;
+        setDiagnostics(result.diagnostics);
+      }
       if (!result.pdf || hasErrors(result.diagnostics)) {
         setMessage('Export blocked. Review the build diagnostics.');
         return;
@@ -244,7 +336,7 @@ export default function App() {
         setMessage('Export cancelled.');
         return;
       }
-      const args = { destination, packageOrtus, revision: exportRevision };
+      const args = { destination, packageOrtus, revision: exportRevision, sessionId: saved.sessionId };
       try {
         await invoke('export_files', args);
       } catch (error) {
@@ -261,19 +353,37 @@ export default function App() {
     } finally {
       busyRef.current = false;
       setBusy(false);
-      setSetupVersion((previous) => previous + 1);
+    }
+  }
+
+  async function browseToolchain(directory: boolean) {
+    try {
+      const path = await open({ directory });
+      if (typeof path === 'string') {
+        if (directory) setTexBin(path);
+        else setPython(path);
+      }
+    } catch (error) {
+      setMessage(errorText(error));
     }
   }
 
   async function applyToolchain() {
+    if (!toolchainLoaded || busyRef.current || buildingRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       await invoke('set_toolchain', { python: python || null, texBin: texBin || null });
       setMessage('');
       builtOrQueued.current = null;
+      compileDiagnosticsRevision.current = null;
       setSetupVersion((previous) => previous + 1);
       await refreshToolchain();
     } catch (error) {
       setMessage(errorText(error));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 
@@ -314,11 +424,11 @@ export default function App() {
         <p>Install Python with the packages in <code>requirements.txt</code> and a TeX distribution with XeLaTeX, latexmk, and Biber.</p>
         <ul>{toolStatus.map((tool) => <li key={tool.name} className={tool.ok ? '' : 'error'}>{tool.name} · {tool.message}</li>)}</ul>
         <div className="setup-fields">
-          <label>Python executable<input value={python} onChange={(event) => setPython(event.target.value)} placeholder="Auto-detect" /></label>
-          <button onClick={async () => { const path = await open(); if (typeof path === 'string') setPython(path); }}>Browse</button>
-          <label>TeX binary directory<input value={texBin} onChange={(event) => setTexBin(event.target.value)} placeholder="Auto-detect" /></label>
-          <button onClick={async () => { const path = await open({ directory: true }); if (typeof path === 'string') setTexBin(path); }}>Browse</button>
-          <button onClick={() => void applyToolchain()} disabled={building || busy}>Apply and check</button>
+          <label>Python executable<input value={python} onChange={(event) => setPython(event.target.value)} placeholder="Auto-detect" disabled={!toolchainLoaded || busy} /></label>
+          <button disabled={!toolchainLoaded || busy} onClick={() => void browseToolchain(false)}>Browse</button>
+          <label>TeX binary directory<input value={texBin} onChange={(event) => setTexBin(event.target.value)} placeholder="Auto-detect" disabled={!toolchainLoaded || busy} /></label>
+          <button disabled={!toolchainLoaded || busy} onClick={() => void browseToolchain(true)}>Browse</button>
+          <button onClick={() => void applyToolchain()} disabled={!toolchainLoaded || building || busy}>Apply and check</button>
         </div>
       </section>}
 
@@ -330,7 +440,7 @@ export default function App() {
       </main> : <main className="workspace">
         <aside className="outline" aria-label="Thesis outline">
           <h2>Outline</h2>
-          {outline.map((entry) => <button key={entry.line} style={{ paddingInlineStart: 10 + entry.depth * 13 }} title={entry.title} onClick={() => goTo(entry.line)}>{entry.title}</button>)}
+          {outline.map((entry) => <button key={entry.destination} style={{ paddingInlineStart: 10 + entry.depth * 13 }} title={entry.title} disabled={!outlineCurrent} onClick={() => goTo(entry.line)}>{entry.title}</button>)}
         </aside>
 
         <section className="source-pane" aria-label="Source editor">
@@ -338,7 +448,9 @@ export default function App() {
             <button aria-pressed={tab === 'yaml'} onClick={() => { setTab('yaml'); setJump(null); }}>{fileName(project.path)}</button>
             <button aria-pressed={tab === 'bib'} onClick={() => { setTab('bib'); setJump(null); }} title={project.bibPath}>{fileName(project.bibPath)}</button>
           </div>
-          <Editor key={project.path} snapshot={draft} tab={tab} diagnostics={diagnostics} jump={jump} onChange={edit} readOnly={busy} />
+          <Suspense fallback={<div className="editor-host">Loading editor…</div>}>
+            <Editor key={project.sessionId} snapshot={draft} tab={tab} diagnostics={diagnostics} jump={jump} onCursorLine={setCursorLine} onChange={edit} readOnly={busy} />
+          </Suspense>
           <section className="problems" aria-label="Problems">
             <div className="problems-header"><h2>Problems</h2><span>{validating ? 'Checking…' : `${diagnostics.length} reported`}</span></div>
             {diagnostics.length === 0 && !validating && <p>No build or validation issues reported.</p>}
@@ -356,19 +468,23 @@ export default function App() {
           <div className="build-toolbar">
             <label><input type="checkbox" checked={autoPreview} onChange={(event) => {
               setAutoPreview(event.target.checked);
-              if (!event.target.checked) pending.current = null;
-            }} /> Auto-preview</label>
-            <button onClick={() => void (async () => {
-              if (await trustProject()) {
-                builtOrQueued.current = null;
-                await queuePreview(latest.current);
+              if (!event.target.checked && pending.current) {
+                if (builtOrQueued.current === pending.current.revision) builtOrQueued.current = null;
+                pending.current = null;
               }
-            })()} disabled={busy || building}>{building ? 'Building…' : 'Build now'}</button>
-            {!trusted && <button onClick={() => void trustProject()} disabled={busy}>Enable compilation</button>}
+            }} /> Auto-preview</label>
+            <label><input type="checkbox" checked={followCursor}
+              onChange={(event) => setFollowCursor(event.target.checked)} /> Follow cursor</label>
+            <button onClick={() => void enableCompilation(true)} disabled={busy || building}>{building ? 'Building…' : 'Build now'}</button>
+            {!trusted && <button onClick={() => void enableCompilation(false)} disabled={busy}>Enable compilation</button>}
             <button onClick={() => void exportProject(false)} disabled={busy || building}>Export PDF</button>
             <button onClick={() => void exportProject(true)} disabled={busy || building}>Export ORTUS</button>
           </div>
-          <PdfPreview revision={previewRevision} stale={previewRevision !== null && previewRevision !== draft.revision} />
+          <Suspense fallback={<p>Loading preview…</p>}>
+            <PdfPreview key={project.sessionId} sessionId={project.sessionId} followDestination={followDestination}
+              revision={preview?.revision ?? null}
+              stale={preview !== null && (preview.draftRevision !== draft.revision || preview.revision !== lastPreviewRequest)} />
+          </Suspense>
         </section>
       </main>}
 

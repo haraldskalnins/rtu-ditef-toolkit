@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export interface Project {
+  sessionId: number;
   path: string;
   bibPath: string;
   yaml: string;
@@ -33,12 +34,15 @@ export interface ToolStatus {
 
 export function runEngine(
   snapshot: Snapshot,
+  sessionId: number,
   revision: number,
   mode: 'validate' | 'preview' | 'export',
   trusted: boolean,
   packageOrtus?: boolean,
 ) {
-  return invoke<EngineResult>('run_engine', { ...snapshot, revision, mode, trusted, packageOrtus });
+  return invoke<EngineResult>('run_engine', {
+    yaml: snapshot.yaml, bib: snapshot.bib, sessionId, revision, mode, trusted, packageOrtus,
+  });
 }
 
 export function hasErrors(diagnostics: Diagnostic[]) {
