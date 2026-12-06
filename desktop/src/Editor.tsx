@@ -8,7 +8,8 @@ import YamlWorker from './yaml.worker?worker';
 import schema from '../../thesis.schema.json';
 import type { Diagnostic, Snapshot } from './engine';
 
-type DocumentName = 'yaml' | 'bib';
+type EditableDocument = 'yaml' | 'bib';
+type DocumentName = EditableDocument | 'schema';
 export type Jump = { line: number; column: number };
 const fullText = (model: monaco.editor.ITextModel) =>
   model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true);
@@ -44,7 +45,7 @@ interface Props {
   jump: Jump | null;
   readOnly: boolean;
   onCursorLine: (line: number) => void;
-  onChange: (tab: DocumentName, text: string) => void;
+  onChange: (tab: EditableDocument, text: string) => void;
 }
 
 export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onChange, onCursorLine }: Props) {
@@ -65,6 +66,7 @@ export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onC
     const projectModels = {
       yaml: monaco.editor.createModel('', 'yaml', monaco.Uri.parse('rtu://project/thesis.yaml')),
       bib: monaco.editor.createModel('', 'bibtex', monaco.Uri.parse('rtu://project/references.bib')),
+      schema: monaco.editor.createModel(JSON.stringify(schema, null, 2), 'plaintext', monaco.Uri.parse('rtu://schema/reference.json')),
     };
     const editor = monaco.editor.create(host.current, {
       automaticLayout: true,
@@ -96,10 +98,11 @@ export default function Editor({ snapshot, tab, diagnostics, jump, readOnly, onC
       editor.dispose();
       projectModels.yaml.dispose();
       projectModels.bib.dispose();
+      projectModels.schema.dispose();
     };
   }, []);
 
-  useEffect(() => { instance.current?.updateOptions({ readOnly }); }, [readOnly]);
+  useEffect(() => { instance.current?.updateOptions({ readOnly: readOnly || tab === 'schema' }); }, [readOnly, tab]);
 
   useEffect(() => {
     if (!models.current) return;

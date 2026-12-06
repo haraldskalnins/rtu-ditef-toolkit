@@ -20,7 +20,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 export default function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
-  const [tab, setTab] = useState<'yaml' | 'bib'>('yaml');
+  const [tab, setTab] = useState<'yaml' | 'bib' | 'schema'>('yaml');
   const [jump, setJump] = useState<Jump | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -447,6 +447,7 @@ export default function App() {
           <div className="editor-tabs" role="group" aria-label="Open documents">
             <button aria-pressed={tab === 'yaml'} onClick={() => { setTab('yaml'); setJump(null); }}>{fileName(project.path)}</button>
             <button aria-pressed={tab === 'bib'} onClick={() => { setTab('bib'); setJump(null); }} title={project.bibPath}>{fileName(project.bibPath)}</button>
+            <button aria-pressed={tab === 'schema'} onClick={() => { setTab('schema'); setJump(null); }} title="Read-only thesis schema">Schema</button>
           </div>
           <Suspense fallback={<div className="editor-host">Loading editor…</div>}>
             <Editor key={project.sessionId} snapshot={draft} tab={tab} diagnostics={diagnostics} jump={jump} onCursorLine={setCursorLine} onChange={edit} readOnly={busy} />
