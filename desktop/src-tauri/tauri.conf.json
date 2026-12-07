@@ -1,5 +1,5 @@
 {
-  "productName": "RTU Thesis Editor",
+  "productName": "Thesis Editor",
   "version": "0.1.0",
   "identifier": "lv.rtu.ditef.thesis",
   "build": {
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "RTU Thesis Editor",
+        "title": "Thesis Editor",
         "width": 1280,
         "height": 850,
         "minWidth": 640,

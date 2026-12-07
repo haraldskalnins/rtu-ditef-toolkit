@@ -61,6 +61,7 @@
         "text": {"type": "string"}, "tex": {"type": "string"}, "id": {"type": "string"},
         "file": {"type": "string"}, "caption": {"type": "string"}, "note": {"type": "string"},
         "intro": {"type": "string"}, "code": {"type": "string"}, "punct": {"type": "string"},
+        "csv": {"type": "string", "minLength": 1},
         "source": {"$ref": "#/definitions/source"},
         "items": {"$ref": "#/definitions/listItems"},
         "style": {"$ref": "#/definitions/listStyle"},
@@ -80,7 +81,7 @@
         {"if": {"properties": {"type": {"const": "figure"}}}, "then": {
           "required": ["id", "caption"], "anyOf": [{"required": ["file"]}, {"required": ["tex"]}]
         }},
-        {"if": {"properties": {"type": {"const": "table"}}}, "then": {"required": ["id", "caption", "columns", "rows"]}},
+        {"if": {"properties": {"type": {"const": "table"}}}, "then": {"required": ["id", "caption"], "oneOf": [{"required": ["csv"], "not": {"anyOf": [{"required": ["columns"]}, {"required": ["rows"]}]}}, {"required": ["columns", "rows"], "not": {"required": ["csv"]}}]}},
         {"if": {"properties": {"type": {"const": "equation"}}}, "then": {"required": ["id", "tex"]}},
         {"if": {"properties": {"type": {"const": "code"}}}, "then": {"required": ["code"]}},
         {"if": {"properties": {"type": {"const": "raw"}}}, "then": {"required": ["tex"]}}

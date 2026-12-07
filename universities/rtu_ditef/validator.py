@@ -7,7 +7,7 @@ Level "ERROR" = clear violation of a "jābūt / nedrīkst" rule; "WARN" = heuris
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from rtu_text import cited_keys, refs_in, plain
+from thesis_text import cited_keys, refs_in, plain
 
 TRADITIONAL = {"lpp.", "nr. p. k.", "sk.", "skat.", "š. g.", "t. i.", "u. c.", "u. tml.", "utt."}
 

@@ -6,13 +6,13 @@ Implements *Studiju noslēguma darba noformēšanas norādījumi* (RTU DITEF, 20
 |---|---|
 | `thesis.yaml` | **Your content + metadata** (sample included, `meta.demo: true`) |
 | `refs.bib` | Bibliography (BibTeX/biblatex, UTF-8) |
-| `rtu.cls` | LaTeX class: page, fonts, headings, captions, lists, TOC, appendices, citations |
-| `templates/main.tex.j2` | Front matter + document skeleton (title page, completion page, annotation, abstract, TOC ...) |
-| `rtu_build.py` | CLI: `check` / `tex` / `build` / `package` |
-| `rtu_render.py`, `rtu_text.py` | YAML → LaTeX conversion, inline syntax |
-| `rtu_validator.py` | Rule checks LaTeX cannot enforce (before and after compiling) |
-| `thesis.schema.json` | Schema for `thesis.yaml` (structure errors are reported first) |
-| `drawing_frame.tex` | TikZ drawing frame + main title block (sec. 8, A4 / A3) |
+| `universities/rtu_ditef/rtu.cls` | RTU LaTeX class: page, fonts, headings, captions, lists, TOC, appendices, citations |
+| `universities/rtu_ditef/templates/main.tex.j2` | RTU front matter and document skeleton |
+| `thesis_build.py` | CLI: `check` / `tex` / `build` / `package` |
+| `universities/rtu_ditef/renderer.py`, `thesis_text.py` | RTU rendering and inline syntax |
+| `universities/rtu_ditef/validator.py` | RTU rule checks before and after compiling |
+| `universities/rtu_ditef/thesis.schema.json` | RTU schema for `thesis.yaml` |
+| `universities/rtu_ditef/drawing_frame.tex` | RTU TikZ drawing frame + main title block (sec. 8, A4 / A3) |
 | `sample_output.pdf` | Output built from the sample |
 
 ## Desktop app
@@ -20,6 +20,24 @@ Implements *Studiju noslēguma darba noformēšanas norādījumi* (RTU DITEF, 20
 The desktop app edits the YAML thesis and its bibliography in Monaco. Open the repository's `thesis.yaml` to try the sample or create a separate project for your own work. Keep the bibliography, figures, and drawings beside the YAML or in subfolders.
 
 Select **Enable compilation** and confirm the trust prompt for projects you trust. **Auto-preview** rebuilds the PDF from unsaved edits after you pause typing. **Follow cursor** shows the section under the YAML cursor and tracks it when pagination changes. Exporting a PDF or ORTUS files saves pending edits before building.
+
+The editor defaults to a shorter input context to reduce text movement during macOS keyboard composition. Enable **Screen reader** above the editor for Monaco's screen-reader support; it may bring back the movement in WebKit.
+
+Paragraphs in a `content` list may contain an unquoted colon followed by a space. For complex YAML text, including multiple unquoted colons, use a block scalar (`- >-`) or quote the whole paragraph. Figure, table, and other structured blocks still require a `type` field.
+
+To add an image, put the YAML cursor inside a chapter or section's `content` list and select **Add image**. Choose a PNG, JPEG, or PDF. The app copies it into the project's `figures` folder and inserts a figure block at the start of that content list. Edit the caption and refer to the figure from the surrounding text using its generated ID. The image is copied immediately; save the YAML to keep the figure block.
+
+RTU-specific validation, rendering, schema, and LaTeX resources are in `universities/rtu_ditef/`. The application currently selects this profile directly; adding another university requires integration and tests as described in `universities/README.md`.
+
+The engine entry points are `thesis_desktop.py` and `thesis_build.py`. The former `rtu_*.py` entry points have been removed; update any scripts to use the new names.
+
+To create a table, place the YAML cursor inside a `content` list and select **Add table**. Enter the caption, headings, and cells, then insert it. The app saves the data under `tables/` and inserts a CSV-backed table in YAML. Place the cursor inside its YAML block and select **Edit table** to change its cells, or edit the CSV with another application; rebuild the preview to see external changes. Existing tables with inline `columns` and `rows` remain supported. The table ID is a text label used for references; table numbers are assigned automatically.
+
+Unsaved changes are autosaved every five minutes while a project is open. If a file changed outside the app, autosave leaves it untouched; use **Save** to resolve the conflict. Drag the dividers between the outline, editor, and preview to resize them, or focus a divider and use the arrow keys.
+
+Unsaved YAML and bibliography edits are also kept in a local recovery copy. After an unexpected exit, open the same project and choose whether to restore the copy as unsaved edits. Recovery is separate from project files and depends on the app's local storage; keep regular backups.
+
+Select **Visual writing** to edit supported headings and paragraphs without changing the rest of the YAML. Other blocks remain editable in the YAML tab. Select text and use **Bold** or **Italic**; in YAML, write `**bold**` or `*italic*`. Use **Edit table** with the cursor inside a table to change its cells. Inline tables retain their column formatting; add or remove their columns in YAML. Source-specific problems can be selected to jump to the relevant YAML location. Document-wide PDF problems may not have a single source line.
 
 ### Run from source
 
@@ -51,37 +69,11 @@ The app's **Toolchain** panel checks the engine dependencies and lets you select
 
 If a OneDrive checkout reports a Cargo build error such as `Operation not permitted`, put build output in a local directory. On macOS, run `CARGO_TARGET_DIR="$TMPDIR/rtu-ditef-target" npm run tauri -- dev` from `desktop`. If the error persists, run the source checkout from a folder outside OneDrive. Your thesis files can stay in their original folder.
 
-### Run a GitHub release
+### Build the desktop app manually
 
-Download the file for your system from [GitHub Releases](https://github.com/haraldskalnins/rtu-ditef-toolkit/releases). Open the Windows x64 `.exe` directly. On macOS, choose the Apple Silicon or Intel `.dmg` and drag the app into Applications. On Linux x64, make the `.AppImage` executable, then run it. Linux normally uses FUSE to mount AppImages. On a system without FUSE, try `./rtu-thesis-editor-linux-x64.AppImage --appimage-extract-and-run`. [Tauri AppImage guide](https://v2.tauri.app/distribute/appimage/)
+From `desktop`, run `npm ci` followed by `npm run tauri -- build -- --locked`. Tauri places the executable and platform bundles under `desktop/src-tauri/target/release/`. To build a portable Windows executable without an installer, use `npm run tauri -- build --no-bundle -- --locked` instead.
 
-Windows needs the Microsoft Edge WebView2 Runtime. Recent Windows installations usually have it. [WebView2 setup](https://v2.tauri.app/start/prerequisites/#webview2)
-
-The download contains the desktop app and thesis engine files. Compiling a thesis also needs Python 3.10 or newer, the Python packages below, and TeX. [TeX setup](#setup)
-
-On macOS or Linux, run these commands and select `.venv/bin/python` in **Toolchain**.
-
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install PyYAML Jinja2 pypdf jsonschema
-```
-
-On Windows, run these commands in PowerShell and select `.venv\Scripts\python.exe` in **Toolchain**.
-
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install PyYAML Jinja2 pypdf jsonschema
-```
-
-### Build a release
-
-GitHub Actions builds the desktop executable and runs Rust tests on macOS, Windows, and Ubuntu 22.04. A separate Ubuntu job runs the Python engine tests, then builds and packages the sample with XeLaTeX.
-
-For a local portable Windows build, run `npm ci` and `npm run tauri -- build --no-bundle -- --locked` from `desktop`. With Cargo's default target directory, the executable is `desktop/src-tauri/target/release/rtu-desktop.exe`.
-
-Push a `desktop-v<version>` tag that matches the version in `desktop/src-tauri/tauri.conf.json`. The release job creates a draft with all four downloads and a SHA-256 checksum file. Test the downloads on their target platforms before publishing the draft.
-
-For macOS distribution, configure the GitHub Actions secrets `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`. Use a Developer ID Application certificate and an app-specific password. With all five secrets unset, the workflow creates ad-hoc signed macOS builds for testing. Publish macOS downloads once the workflow has signed and notarized them. The Windows portable executable is unsigned and can trigger a SmartScreen warning. [Tauri macOS signing guide](https://v2.tauri.app/distribute/sign/macos/)
+The app includes the thesis engine files. Building a PDF also requires Python and TeX; see [Setup](#setup). For distribution, check the [Tauri signing guide](https://v2.tauri.app/distribute/sign/) and test the build on its target platform.
 
 ## Setup
 Install the Python dependencies:
@@ -117,10 +109,10 @@ Install **Times New Roman** and **Arial Narrow** on the build machine. Otherwise
 
 ## Use
 ```
-python rtu_build.py check            # content rules only (fast, no LaTeX)
-python rtu_build.py build            # validate + compile (2 passes) + PDF checks -> build/thesis.pdf
-python rtu_build.py package          # + build/ortus/<Vārds>_<Uzvārds>_<ID>.pdf and ..._Pielikums.pdf (merged drawings)
-python rtu_build.py build --strict   # warnings also fail
+python thesis_build.py check            # content rules only (fast, no LaTeX)
+python thesis_build.py build            # validate + compile (2 passes) + PDF checks -> build/thesis.pdf
+python thesis_build.py package          # + build/ortus/<Vārds>_<Uzvārds>_<ID>.pdf and ..._Pielikums.pdf (merged drawings)
+python thesis_build.py build --strict   # warnings also fail
 ```
 Edit only `thesis.yaml` / `refs.bib`; `build/thesis.tex` is generated.
 

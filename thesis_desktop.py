@@ -13,6 +13,8 @@ import time
 import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+from universities.active import PROFILE, BUILD_RESOURCES, MAX_SECTION_DEPTH
+from thesis_yaml import normalize_content_colons, load_csv_tables
 
 ROOT = Path(__file__).resolve().parent
 
@@ -92,6 +94,7 @@ def load_yaml(text):
         node = loader.get_single_node()
         check_yaml_aliases(node)
         data = loader.construct_document(node) if node is not None else None
+        normalize_content_colons(node, data, text)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         location = dict(line=mark.line + 1, column=mark.column + 1) if mark else {}
@@ -104,18 +107,64 @@ def load_yaml(text):
     return data, []
 
 
+
+
 def parse(text):
     from jsonschema import Draft7Validator
 
     data, diagnostics = load_yaml(text)
     if diagnostics:
         return data, diagnostics
-    schema = Draft7Validator(json.loads((ROOT / "thesis.schema.json").read_text(encoding="utf-8")))
+    schema = Draft7Validator(json.loads((PROFILE / "thesis.schema.json").read_text(encoding="utf-8")))
+    root_node = yaml.compose(text, Loader=DesktopYamlLoader)
+
+    def location(error):
+        node = root_node
+        path = list(error.absolute_path)
+        if (error.validator == "oneOf" and isinstance(error.instance, dict)
+                and isinstance(error.instance.get("type"), str) and error.instance.get("type") in {"figure", "table", "equation"}
+                and "id" in error.instance and not isinstance(error.instance["id"], str)):
+            path.append("id")
+        for part in path:
+            if isinstance(node, MappingNode):
+                child = next((value for key, value in node.value if key.value == str(part)), None)
+            elif isinstance(node, SequenceNode) and isinstance(part, int) and 0 <= part < len(node.value):
+                child = node.value[part]
+            else:
+                child = None
+            if child is None:
+                break
+            node = child
+        if node is None:
+            return {}
+        return {"line": node.start_mark.line + 1, "column": node.start_mark.column + 1}
+    def schema_message(error):
+        value = error.instance
+        path = list(error.absolute_path)
+        if (error.validator == "oneOf" and isinstance(value, dict)
+                and isinstance(value.get("type"), str) and value.get("type") in {"figure", "table", "equation"}
+                and "id" in value and not isinstance(value["id"], str)):
+            return (f"The {value['type']} ID must be text, not a number. "
+                    "Use an identifier such as 'id: temperature'; numbering is automatic.")
+        if error.validator == "oneOf" and isinstance(value, dict) and isinstance(value.get("type"), str):
+            details = [item for item in error.context if item.validator in {"required", "type", "enum"}]
+            if details:
+                return f"Invalid {value['type']} block: {details[0].message}"
+            if value.get("type") == "table":
+                return "A table needs either a CSV path or both columns and rows, but not both."
+            return f"Invalid {value['type']} block. Check its required fields and values."
+        if (error.validator == "oneOf" and isinstance(value, dict) and "type" not in value
+                and len(value) == 1 and len(path) >= 2 and path[-2] == "content"
+                and isinstance(next(iter(value)), str)):
+            return ("This paragraph was read as a YAML mapping, often because it contains ': '. "
+                    "Use a block scalar (- >-) for the paragraph or quote the whole text.")
+        return error.message
+
     try:
         return data, [
-            issue("schema", error.message, path="".join(
+            issue("schema", schema_message(error), path="".join(
                 "/" + str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path
-            ))
+            ), **location(error))
             for error in schema.iter_errors(data)
         ]
     except RecursionError:
@@ -130,7 +179,7 @@ def sync(root, stage, yaml_path, name, assets, request):
     stage.mkdir(parents=True, exist_ok=True)
     desired = {}
     for folder, dirs, files in os.walk(root):
-        if Path(folder) == root and (root / "rtu_desktop.py").is_file():
+        if Path(folder) == root and (root / "thesis_desktop.py").is_file():
             dirs[:] = [d for d in dirs if d not in {"desktop", "presentations", "tests"}]
         dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"build", "node_modules", "target", "dist", "__pycache__"} and
                    not (Path(folder) / d).is_symlink()]
@@ -149,8 +198,8 @@ def sync(root, stage, yaml_path, name, assets, request):
     bib = inside(root, name)
     if Path(name) == Path(request["bibPath"]) and (bib.is_file() or request["bib"]):
         desired[bib.relative_to(root).as_posix()] = request["bib"].encode()
-    for resource in ("rtu.cls", "drawing_frame.tex"):
-        desired[resource] = ROOT / resource
+    for resource in BUILD_RESOURCES:
+        desired[resource] = PROFILE / resource
 
     # Delete stale files before updates and remove a stale directory when the
     # source project has replaced it with a file.
@@ -172,7 +221,7 @@ def sync(root, stage, yaml_path, name, assets, request):
             path.write_bytes(content)
         digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
     digest.update(request["yaml"].encode())
-    for path in [*sorted(ROOT.glob("rtu_*.py")), ROOT / "templates/main.tex.j2"]:
+    for path in [*sorted(ROOT.glob("thesis_*.py")), *sorted(p for p in PROFILE.rglob("*") if p.is_file() and "__pycache__" not in p.parts)]:
         digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -199,12 +248,14 @@ def validate_assets(data, root):
             assets.add(drawing["file"])
 
     def section(node, depth=None):
-        if depth is not None and depth > 2:
-            raise ValueError("RTU permits up to three heading levels")
+        if depth is not None and depth > MAX_SECTION_DEPTH:
+            raise ValueError(f"This profile permits up to {MAX_SECTION_DEPTH + 1} heading levels")
         for block in node.get("content", []):
             if isinstance(block, dict) and block.get("type") == "figure" and block.get("file"):
                 assets.add(block["file"])
             if isinstance(block, dict) and block.get("type") == "table":
+                if block.get("csv"):
+                    assets.add(block["csv"])
                 if any(len(row) != len(block["columns"]) for row in block["rows"]):
                     raise ValueError("Each table row must match the number of columns")
         if depth is not None:
@@ -217,14 +268,14 @@ def validate_assets(data, root):
         section(chapter, 0)
 
     for name in assets:
-        if Path(name).parts and Path(name).parts[0].casefold() in {"build", "rtu.cls", "drawing_frame.tex"}:
+        if Path(name).parts and Path(name).parts[0].casefold() in {"build", *(resource.casefold() for resource in BUILD_RESOURCES)}:
             raise ValueError(f"Project file path is reserved: {name}")
         inside(root, name)
     return assets
 
 
 def wait_for_tex(process, deadline):
-    parent = os.getenv("RTU_DESKTOP_PARENT")
+    parent = os.getenv("THESIS_DESKTOP_PARENT")
     if parent and os.name == "nt":
         from ctypes import WinDLL, wintypes
         kernel = WinDLL("kernel32", use_last_error=True)
@@ -269,8 +320,8 @@ def stop_tex(process):
 
 
 def compile_document(data, stage, fingerprint):
-    from rtu_build import LATEXMK, write_tex
-    from rtu_validator import read_labels
+    from thesis_build import LATEXMK, write_tex
+    from universities.active import read_labels
 
     build = stage / "build"
     pdf = build / "thesis.pdf"
@@ -333,10 +384,30 @@ def run(request):
             name = None
         return dict(bibPath=name)
 
-    from rtu_validator import pre_validate
+    from universities.active import pre_validate
     data, diagnostics = parse(request["yaml"])
     if diagnostics:
         return dict(pdf=False, diagnostics=diagnostics)
+    try:
+        load_csv_tables(data, root)
+    except ValueError as exc:
+        def find_csv(node):
+            if isinstance(node, MappingNode):
+                for key, value in node.value:
+                    if key.value == "csv" and isinstance(value, ScalarNode) and value.value in str(exc):
+                        return value.start_mark
+                    found = find_csv(value)
+                    if found:
+                        return found
+            elif isinstance(node, SequenceNode):
+                for child in node.value:
+                    found = find_csv(child)
+                    if found:
+                        return found
+            return None
+        mark = find_csv(yaml.compose(request["yaml"], Loader=DesktopYamlLoader))
+        location = {"line": mark.line + 1, "column": mark.column + 1} if mark else {}
+        return {"pdf": False, "diagnostics": [issue("table", exc, **location)]}
     assets = validate_assets(data, root)
     name = bib_name(data)
     stage = Path(request["workspace"])
@@ -363,9 +434,8 @@ def run(request):
     except (OSError, ValueError) as exc:
         return dict(pdf=False, diagnostics=[*diagnostics, issue("latex", exc)])
     from pypdf.errors import PdfReadError
-    from rtu_build import package
-    from rtu_render import WORK_TYPES
-    from rtu_validator import post_validate
+    from thesis_build import package
+    from universities.active import WORK_TYPES, post_validate
 
     build = stage / "build"
     try:

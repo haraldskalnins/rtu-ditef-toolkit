@@ -4,6 +4,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ask, open, save } from '@tauri-apps/plugin-dialog';
 import type { Jump } from './Editor';
 import { getOutline } from './outline';
+import { contentHeader, diagnosticLine, tableAtLine, updateInlineTable, type EditableTable } from './content';
+import { formatCsv, parseCsv } from './csv';
+import { visualFields, replaceVisualField, type VisualField } from './visual';
+import { clearRecovery, readRecovery, writeRecovery } from './recovery';
 import { hasErrors, runEngine, type Diagnostic, type Project, type Snapshot, type ToolStatus } from './engine';
 
 const Editor = lazy(() => import('./Editor'));
@@ -21,6 +25,19 @@ export default function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [tab, setTab] = useState<'yaml' | 'bib' | 'schema'>('yaml');
+  const [visual, setVisual] = useState(false);
+  const [screenReader, setScreenReader] = useState(false);
+  const [figureInsert, setFigureInsert] = useState<{ path: string; id: string; line: number } | null>(null);
+  const [tableInsert, setTableInsert] = useState<{ id: string; caption: string; csv: string; line: number } | null>(null);
+  const [editingTable, setEditingTable] = useState<{ kind: 'csv'; path: string; original: string } | { kind: 'inline'; table: Extract<EditableTable, { kind: 'inline' }>; source: string } | null>(null);
+  const [tableLine, setTableLine] = useState<number | null>(null);
+  const [outlineWidth, setOutlineWidth] = useState(180);
+  const [editorRatio, setEditorRatio] = useState(50);
+  const workspaceRef = useRef<HTMLElement>(null);
+  const [tableRows, setTableRows] = useState<string[][] | null>(null);
+  const [tableCaption, setTableCaption] = useState('');
+  const [tableError, setTableError] = useState('');
+  const [savingTable, setSavingTable] = useState(false);
   const [jump, setJump] = useState<Jump | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -46,6 +63,7 @@ export default function App() {
   const busyRef = useRef(false);
   const dirtyRef = useRef(false);
   const confirmingClose = useRef(false);
+  const projectRef = useRef<Project | null>(null);
   const validatingRef = useRef(false);
   const pendingValidation = useRef<(() => Promise<void>) | null>(null);
   const builtOrQueued = useRef<number | null>(null);
@@ -55,6 +73,7 @@ export default function App() {
   const deferredYaml = useDeferredValue(draft.yaml);
   const outline = useMemo(() => getOutline(deferredYaml), [deferredYaml]);
   const outlineCurrent = deferredYaml === draft.yaml;
+  const visualEntries = useMemo(() => visual && tab === 'yaml' ? visualFields(draft.yaml) : null, [visual, tab, draft.yaml]);
 
   const activeSection = outlineCurrent && outline.filter((entry) => entry.firstLine <= cursorLine && cursorLine <= entry.lastLine).at(-1);
   const followDestination = followCursor && tab === 'yaml' && activeSection &&
@@ -62,6 +81,17 @@ export default function App() {
     ? `rtu-follow-${activeSection.destination}` : null;
 
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+  useEffect(() => { projectRef.current = project; }, [project]);
+
+  useEffect(() => {
+    if (!project || draft.sessionId !== project.sessionId) return;
+    try {
+      if (dirty) writeRecovery(localStorage, project.path, { yaml: draft.yaml, bib: draft.bib, savedYaml: project.yaml, savedBib: project.bib });
+      else clearRecovery(localStorage, project.path);
+    } catch (error) {
+      setMessage(`Recovery copy could not be stored: ${errorText(error)}`);
+    }
+  }, [project, draft, dirty]);
 
   const refreshToolchain = useCallback(async () => {
     try {
@@ -96,6 +126,7 @@ export default function App() {
           kind: 'warning',
         });
         if (!discard) event.preventDefault();
+        else if (projectRef.current) clearRecovery(localStorage, projectRef.current.path);
       } catch (error) {
         event.preventDefault();
         setMessage(errorText(error));
@@ -174,7 +205,7 @@ export default function App() {
     }
     let active = true;
     let previewTimer: ReturnType<typeof setTimeout>;
-    const eligibleAt = performance.now() + 1200;
+    const eligibleAt = performance.now() + 650;
     setValidating(true);
     const validate = async () => {
       try {
@@ -195,7 +226,7 @@ export default function App() {
         if (active) setValidating(false);
       }
     };
-    const validationTimer = setTimeout(() => { void queueValidation(validate); }, 400);
+    const validationTimer = setTimeout(() => { void queueValidation(validate); }, 250);
     return () => {
       active = false;
       if (pendingValidation.current === validate) pendingValidation.current = null;
@@ -211,18 +242,113 @@ export default function App() {
     publishDraft({ ...latest.current, [document]: text });
   }
 
+  async function addFigure() {
+    if (!project || busy) return;
+    const line = tab === 'yaml' ? contentHeader(draft.yaml, cursorLine) : null;
+    if (line === null) {
+      setMessage('Place the YAML cursor inside a content section, then select Add image.');
+      return;
+    }
+    try {
+      const currentRevision = latest.current.revision;
+      const source = await open({ title: 'Choose an image', filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'pdf'] }] });
+      if (typeof source !== 'string') return;
+      if (currentRevision !== latest.current.revision) throw new Error('The document changed. Select the image again.');
+      const path = await invoke<string>('import_figure', { sessionId: project.sessionId, source });
+      if (currentRevision !== latest.current.revision) throw new Error(`The document changed. The copied image is at ${path}; insert it manually.`);
+      setTab('yaml');
+      setVisual(false);
+      setFigureInsert({ path, id: `figure-${Date.now()}`, line });
+      setMessage('Image copied to the project. Edit its caption and add a reference in the text.');
+    } catch (error) {
+      setMessage(errorText(error));
+    }
+  }
+
+  function addTable() {
+    const line = tab === 'yaml' ? contentHeader(draft.yaml, cursorLine) : null;
+    if (line === null) {
+      setMessage('Place the YAML cursor inside a content section, then select Add table.');
+      return;
+    }
+    setTableLine(line);
+    setEditingTable(null);
+    setTableCaption('');
+    setTableError('');
+    setTableRows([['', ''], ['', '']]);
+  }
+
+  async function editTable() {
+    if (!project || tab !== 'yaml') return;
+    const table = tableAtLine(draft.yaml, cursorLine);
+    if (!table) { setMessage('Place the YAML cursor inside a supported table, then select Edit table.'); return; }
+    try {
+      if (table.kind === 'csv') {
+        const original = await invoke<string>('read_table_csv', { sessionId: project.sessionId, path: table.csv });
+        setTableRows(parseCsv(original));
+        setEditingTable({ kind: 'csv', path: table.csv, original });
+      } else {
+        setTableRows(table.rows);
+        setEditingTable({ kind: 'inline', table, source: draft.yaml });
+      }
+      setTableCaption(table.caption);
+      setTableError('');
+    } catch (error) { setMessage(errorText(error)); }
+  }
+
+  async function insertTable() {
+    if (savingTable) return;
+    if (!project || !tableRows || (!editingTable && tableLine === null) || !tableCaption.trim() || tableRows[0].some((cell) => !cell.trim())) {
+      setTableError('Enter a table caption and all column headings.');
+      return;
+    }
+    setSavingTable(true);
+    setTableError('');
+    try {
+      const path = editingTable?.kind === 'csv' ? editingTable.path : editingTable ? '' : await invoke<string>('save_table_csv', { sessionId: project.sessionId, rows: tableRows });
+      if (editingTable?.kind === 'csv') {
+        await invoke('update_table_csv', { sessionId: project.sessionId, path, expected: editingTable.original, content: formatCsv(tableRows) });
+        publishDraft(latest.current);
+      } else if (editingTable?.kind === 'inline') {
+        if (latest.current.yaml !== editingTable.source) throw new Error('The document changed. Reopen the table to edit it.');
+        edit('yaml', updateInlineTable(editingTable.source, editingTable.table, tableRows));
+      } else {
+        setTableInsert({ id: `table-${Date.now()}`, caption: tableCaption, csv: path, line: tableLine! });
+      }
+      setTableRows(null);
+      setMessage(editingTable?.kind === 'inline' ? 'Table updated in YAML.' : `Table saved to ${path}.`);
+    } catch (error) {
+      setTableError(errorText(error));
+    } finally {
+      setSavingTable(false);
+    }
+  }
+
   async function projectAction(action: 'open' | 'create') {
     if (busyRef.current || buildingRef.current) return;
     busyRef.current = true;
     setBusy(true);
     try {
-      if (dirtyRef.current && !await ask('Discard unsaved changes and switch projects?', { title: 'Unsaved changes', kind: 'warning' })) return;
+      if (dirtyRef.current) {
+        if (!await ask('Discard unsaved changes and switch projects?', { title: 'Unsaved changes', kind: 'warning' })) return;
+      }
       const path = await open(action === 'create'
         ? { title: 'Choose a folder for the thesis files', directory: true }
         : { title: 'Open a thesis YAML file', filters: [{ name: 'YAML thesis', extensions: ['yaml', 'yml'] }] });
       if (typeof path !== 'string') return;
       const loaded = await invoke<Project>(action === 'create' ? 'create_project' : 'open_project', { path });
+      if (project && project.path !== loaded.path) clearRecovery(localStorage, project.path);
+      const recovery = readRecovery(localStorage, loaded.path);
+      let recovered: Snapshot | null = null;
+      if (recovery && (recovery.yaml !== loaded.yaml || recovery.bib !== loaded.bib)) {
+        const changed = recovery.savedYaml !== loaded.yaml || recovery.savedBib !== loaded.bib;
+        if (await ask(changed ? 'A recovery copy exists, but the project files have changed since it was created. Restore the recovery copy as unsaved edits?' : 'Restore unsaved edits from the recovery copy?', { title: 'Recover unsaved work', kind: 'warning' })) recovered = recovery;
+        else clearRecovery(localStorage, loaded.path);
+      }
       setProject(loaded);
+      setFigureInsert(null);
+      setTableInsert(null);
+      setTableRows(null);
       setPreview(null);
       setLastPreviewRequest(null);
       setCursorLine(1);
@@ -230,9 +356,10 @@ export default function App() {
       setDiagnostics([]);
       setJump(null);
       setTab('yaml');
+      setVisual(false);
       setMessage('');
       dirtyRef.current = false;
-      publishDraft({ yaml: loaded.yaml, bib: loaded.bib }, loaded.sessionId);
+      publishDraft(recovered ?? { yaml: loaded.yaml, bib: loaded.bib }, loaded.sessionId);
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -241,7 +368,7 @@ export default function App() {
     }
   }
 
-  async function saveDraft(snapshot: Draft): Promise<Project | null> {
+  async function saveDraft(snapshot: Draft, automatic = false): Promise<Project | null> {
     const args = { yaml: snapshot.yaml, bib: snapshot.bib, sessionId: snapshot.sessionId };
     let saved: Project;
     try {
@@ -249,6 +376,7 @@ export default function App() {
     } catch (error) {
       const detail = errorText(error);
       if (!/EXTERNAL_CHANGE|changed on disk|modified outside/i.test(detail)) throw error;
+      if (automatic) throw new Error('Autosave stopped: a project file changed on disk. Save manually to resolve it.');
       if (!await ask('A project file changed on disk. Overwrite it with the editor contents?', {
         title: 'External file change',
         kind: 'warning',
@@ -278,6 +406,24 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  const autosaveAction = useRef<() => void>(() => {});
+  autosaveAction.current = () => {
+    if (!project || !dirtyRef.current || busyRef.current || buildingRef.current || tableRows) return;
+    busyRef.current = true;
+    setBusy(true);
+    void saveDraft(latest.current, true).then((saved) => {
+      if (saved) setMessage('Autosaved.');
+    }).catch((error: unknown) => setMessage(errorText(error))).finally(() => {
+      busyRef.current = false;
+      setBusy(false);
+    });
+  };
+  useEffect(() => {
+    if (!projectPath) return;
+    const timer = setInterval(() => autosaveAction.current(), 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [projectPath]);
 
   async function trustProject() {
     if (trusted) return true;
@@ -388,8 +534,51 @@ export default function App() {
   }
 
   function goTo(line: number, column = 1) {
+    setVisual(false);
     setJump({ line, column });
     setTab('yaml');
+  }
+
+  function diagnosticLocation(diagnostic: Diagnostic): { line: number; column: number } | null {
+    if (diagnostic.line) return { line: diagnostic.line, column: diagnostic.column || 1 };
+    const line = diagnosticLine(getOutline(latest.current.yaml), diagnostic.message);
+    return line ? { line, column: 1 } : null;
+  }
+
+  function formatText(field: VisualField, input: HTMLTextAreaElement | null, marker: '*' | '**') {
+    if (!input) return;
+    const start = input.selectionStart, end = input.selectionEnd;
+    const selected = field.value.slice(start, end) || 'text';
+    const value = field.value.slice(0, start) + marker + selected + marker + field.value.slice(end);
+    edit('yaml', replaceVisualField(draft.yaml, field, value));
+    requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start + marker.length, start + marker.length + selected.length); });
+  }
+
+  function resizePane(kind: 'outline' | 'editor', clientX: number) {
+    const bounds = workspaceRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    if (kind === 'outline') {
+      setOutlineWidth(Math.max(90, Math.min(300, bounds.width - 400, clientX - bounds.left)));
+    } else {
+      const available = bounds.width - outlineWidth - 12;
+      if (available <= 360) return;
+      const width = Math.max(180, Math.min(available - 180, clientX - bounds.left - outlineWidth - 6));
+      setEditorRatio(width / available * 100);
+    }
+  }
+
+  function divider(kind: 'outline' | 'editor') {
+    return <div className="pane-divider" role="separator" aria-label={kind === 'outline' ? 'Resize outline' : 'Resize editor and preview'}
+      aria-orientation="vertical" tabIndex={0}
+      onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); resizePane(kind, event.clientX); }}
+      onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) resizePane(kind, event.clientX); }}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const change = event.key === 'ArrowLeft' ? -10 : 10;
+        if (kind === 'outline') setOutlineWidth((width) => Math.max(90, Math.min(300, width + change)));
+        else setEditorRatio((ratio) => Math.max(15, Math.min(85, ratio + change / 5)));
+      }} />;
   }
 
   const saveAction = useRef(saveProject);
@@ -437,33 +626,48 @@ export default function App() {
         <p>Open your thesis YAML or create a project from the RTU starter.</p>
         <div><button className="primary" onClick={() => void projectAction('create')} disabled={busy}>New project</button>
           <button onClick={() => void projectAction('open')} disabled={busy}>Open YAML</button></div>
-      </main> : <main className="workspace">
+      </main> : <main className="workspace" ref={workspaceRef} style={{ gridTemplateColumns: `minmax(90px, ${outlineWidth}px) 6px minmax(180px, ${editorRatio}fr) 6px minmax(180px, ${100 - editorRatio}fr)` }}>
         <aside className="outline" aria-label="Thesis outline">
           <h2>Outline</h2>
           {outline.map((entry) => <button key={entry.destination} style={{ paddingInlineStart: 10 + entry.depth * 13 }} title={entry.title} disabled={!outlineCurrent} onClick={() => goTo(entry.line)}>{entry.title}</button>)}
         </aside>
 
+        {divider('outline')}
+
         <section className="source-pane" aria-label="Source editor">
           <div className="editor-tabs" role="group" aria-label="Open documents">
-            <button aria-pressed={tab === 'yaml'} onClick={() => { setTab('yaml'); setJump(null); }}>{fileName(project.path)}</button>
-            <button aria-pressed={tab === 'bib'} onClick={() => { setTab('bib'); setJump(null); }} title={project.bibPath}>{fileName(project.bibPath)}</button>
-            <button aria-pressed={tab === 'schema'} onClick={() => { setTab('schema'); setJump(null); }} title="Read-only thesis schema">Schema</button>
+            <button aria-pressed={tab === 'yaml' && !visual} onClick={() => { setVisual(false); setTab('yaml'); setJump(null); }}>{fileName(project.path)}</button>
+            <button aria-pressed={visual} onClick={() => { setVisual(!visual); setTab('yaml'); }} title="Edit headings and paragraphs visually">Visual writing</button>
+            <button aria-pressed={tab === 'bib'} onClick={() => { setVisual(false); setTab('bib'); setJump(null); }} title={project.bibPath}>{fileName(project.bibPath)}</button>
+            <button aria-pressed={tab === 'schema'} onClick={() => { setVisual(false); setTab('schema'); setJump(null); }} title="Read-only thesis schema">Schema</button>
+            <label className="screen-reader-option"><input type="checkbox" checked={screenReader} onChange={(event) => setScreenReader(event.target.checked)} /> Screen reader</label>
+            <button onClick={() => void addFigure()} disabled={busy || visual} title="Insert an image in the current content section">Add image</button>
+            <button onClick={addTable} disabled={busy || visual} title="Create a table in the current content section">Add table</button>
+            <button onClick={() => void editTable()} disabled={busy || visual} title="Edit a table at the cursor">Edit table</button>
           </div>
-          <Suspense fallback={<div className="editor-host">Loading editor…</div>}>
-            <Editor key={project.sessionId} snapshot={draft} tab={tab} diagnostics={diagnostics} jump={jump} onCursorLine={setCursorLine} onChange={edit} readOnly={busy} />
-          </Suspense>
+          {visual && tab === 'yaml' ? <div className="visual-editor">
+            <p>Edit headings and paragraphs here. Use **bold** or *italic*, also in YAML. Other blocks remain in YAML.</p>
+            {visualEntries === null ? <p>Fix YAML syntax in the source editor to use visual writing.</p> : visualEntries.map((field) => <div className="visual-field" key={field.id}><label>{field.label}
+              {field.multiline ? <textarea value={field.value} disabled={busy} onChange={(event) => edit('yaml', replaceVisualField(draft.yaml, field, event.target.value))} /> : <input value={field.value} disabled={busy} onChange={(event) => edit('yaml', replaceVisualField(draft.yaml, field, event.target.value))} />}
+            </label>{field.multiline && <><button type="button" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={(event) => formatText(field, event.currentTarget.parentElement?.querySelector('textarea') ?? null, '**')}><strong>Bold</strong></button> <button type="button" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={(event) => formatText(field, event.currentTarget.parentElement?.querySelector('textarea') ?? null, '*')}><em>Italic</em></button></>}</div>)}
+          </div> : <Suspense fallback={<div className="editor-host">Loading editor…</div>}>
+            <Editor key={project.sessionId} snapshot={draft} tab={tab} diagnostics={diagnostics} jump={jump} figureInsert={figureInsert} onFigureInserted={() => setFigureInsert(null)} tableInsert={tableInsert} onTableInserted={() => setTableInsert(null)} onCursorLine={setCursorLine} onChange={edit} readOnly={busy || tableRows !== null} screenReader={screenReader} />
+          </Suspense>}
           <section className="problems" aria-label="Problems">
             <div className="problems-header"><h2>Problems</h2><span>{validating ? 'Checking…' : `${diagnostics.length} reported`}</span></div>
             {diagnostics.length === 0 && !validating && <p>No build or validation issues reported.</p>}
             {diagnostics.map((diagnostic, index) => {
+              const location = diagnosticLocation(diagnostic);
               const summary = <><strong>{diagnostic.severity}</strong> {diagnostic.message}
                 {(diagnostic.path || diagnostic.rule) && <small>{[diagnostic.path, diagnostic.rule].filter(Boolean).join(' · ')}</small>}</>;
               return <div key={index} className={`diagnostic ${diagnostic.severity.toLowerCase()}`}>
-                {diagnostic.line ? <button onClick={() => goTo(diagnostic.line!, diagnostic.column)}>{summary}</button> : summary}
+                {location ? <button onClick={() => goTo(location.line, location.column)}>{summary}</button> : summary}
               </div>;
             })}
           </section>
         </section>
+
+        {divider('editor')}
 
         <section className="preview-pane" aria-label="Preview and export">
           <div className="build-toolbar">
@@ -488,6 +692,27 @@ export default function App() {
           </Suspense>
         </section>
       </main>}
+
+      {tableRows && <div className="dialog-backdrop"><section className="table-dialog" role="dialog" aria-modal="true" aria-labelledby="table-title">
+        <h2 id="table-title">{editingTable ? 'Edit table' : 'Create table'}</h2>
+        <label>Caption <input value={tableCaption} disabled={!!editingTable} onChange={(event) => setTableCaption(event.target.value)} /></label>
+        <p>{editingTable?.kind === 'inline' ? 'First row contains headings. Existing column formatting is preserved; edit YAML to add or remove columns.' : 'First row contains column headings. The thesis reads table data from the project CSV.'}</p>
+        {tableError && <p role="alert">{tableError}</p>}
+        <div className="table-grid"><table><tbody>{tableRows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, columnIndex) => <td key={columnIndex}>
+          <input aria-label={`${rowIndex === 0 ? 'Heading' : `Row ${rowIndex}`} column ${columnIndex + 1}`} value={cell} onChange={(event) => {
+            const value = event.target.value;
+            setTableRows((current) => current && current.map((cells, r) => cells.map((item, c) => r === rowIndex && c === columnIndex ? value : item)));
+          }} />
+        </td>)}</tr>)}</tbody></table></div>
+        <div className="table-actions">
+          <button onClick={() => setTableRows([...tableRows, tableRows[0].map(() => '')])}>Add row</button>
+          <button onClick={() => setTableRows(tableRows.map((row) => [...row, '']))} disabled={editingTable?.kind === 'inline'}>Add column</button>
+          <button onClick={() => setTableRows(tableRows.slice(0, -1))} disabled={tableRows.length <= 1}>Remove last row</button>
+          <button onClick={() => setTableRows(tableRows.map((row) => row.slice(0, -1)))} disabled={tableRows[0].length <= 1 || editingTable?.kind === 'inline'}>Remove last column</button>
+          <button onClick={() => setTableRows(null)} disabled={savingTable}>Cancel</button>
+          <button className="primary" onClick={() => void insertTable()} disabled={savingTable}>Insert table</button>
+        </div>
+      </section></div>}
 
       <footer className="status-bar" role="status">{message || (project && !trusted ? 'Enable compilation to build a preview.' : '')}</footer>
     </div>

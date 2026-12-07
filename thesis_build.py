@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
-"""RTU DITEF thesis builder:  YAML -> LaTeX -> PDF, with guideline validation.
+"""Thesis builder: YAML -> LaTeX -> PDF, with profile validation.
 
-  python rtu_build.py check   [thesis.yaml]   validate only (no LaTeX needed)
-  python rtu_build.py tex     [thesis.yaml]   write build/thesis.tex only
-  python rtu_build.py build   [thesis.yaml]   validate + compile + post-checks   (default)
-  python rtu_build.py package [thesis.yaml]   build + ORTUS-named files (+ merged drawings PDF)
+  python thesis_build.py check   [thesis.yaml]   validate only (no LaTeX needed)
+  python thesis_build.py tex     [thesis.yaml]   write build/thesis.tex only
+  python thesis_build.py build   [thesis.yaml]   validate + compile + post-checks   (default)
+  python thesis_build.py package [thesis.yaml]   build + ORTUS-named files (+ merged drawings PDF)
 Options: --strict (warnings fail the run)   --no-validate
 """
-import argparse, json, re, shutil, subprocess, sys
+import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 import yaml
-from rtu_render import Renderer, WORK_TYPES
-from rtu_validator import pre_validate, post_validate, read_labels
+from thesis_yaml import normalize_content_colons, load_csv_tables
+from universities.active import Renderer, WORK_TYPES, pre_validate, post_validate, read_labels, style_opts, package, PROFILE, DOCUMENT_CLASS
 
 ROOT = Path(__file__).resolve().parent
 LATEXMK = ["latexmk", "-xelatex", "-interaction=nonstopmode", "-halt-on-error", "-outdir=build"]
 
 
 def load(path):
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    text = Path(path).read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    normalize_content_colons(yaml.compose(text, Loader=yaml.SafeLoader), data, text)
     try:
         import jsonschema
-        schema = json.loads((ROOT / "thesis.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((PROFILE / "thesis.schema.json").read_text(encoding="utf-8"))
         errs = sorted(jsonschema.Draft7Validator(schema).iter_errors(data), key=lambda e: list(e.path))
         for e in errs:
             loc = "/".join(str(p) for p in e.path) or "(root)"
@@ -30,24 +32,14 @@ def load(path):
             sys.exit(2)
     except ImportError:
         print("(jsonschema not installed: schema check skipped)")
+    load_csv_tables(data, Path(path).parent)
     return data
-
-
-def style_opts(data, r):
-    """documentclass options incl. bibliography style."""
-    m = data["meta"]
-    opts = []
-    if m.get("citation_style") == "numeric": opts.append("numeric")
-    if m.get("language") == "en": opts.append("english")
-    bs = m.get("bib_style", "iso")
-    if bs == "ieee" and m.get("citation_style") == "numeric": opts.append("ieee")
-    return ",".join(opts)
 
 
 def write_tex(data, pages, workspace=ROOT):
     r = Renderer(data, ROOT)
     tex = r.render(pages=pages)
-    tex = re.sub(r"\\documentclass\[[^\]]*\]\{rtu\}", lambda _: f"\\documentclass[{style_opts(data, r)}]{{rtu}}", tex, count=1)
+    tex = re.sub(r"\\documentclass\[[^\]]*\]\{" + re.escape(DOCUMENT_CLASS) + r"\}", lambda _: f"\\documentclass[{style_opts(data, r)}]{{{DOCUMENT_CLASS}}}", tex, count=1)
     (workspace / "build").mkdir(exist_ok=True)
     target = workspace / "build" / "thesis.tex"
     if not target.exists() or target.read_text(encoding="utf-8") != tex:
@@ -56,7 +48,9 @@ def write_tex(data, pages, workspace=ROOT):
 
 
 def compile_tex():
-    p = subprocess.run(LATEXMK + ["build/thesis.tex"], cwd=ROOT, capture_output=True, text=True)
+    env = os.environ.copy()
+    env["TEXINPUTS"] = str(PROFILE) + os.pathsep + env.get("TEXINPUTS", "")
+    p = subprocess.run(LATEXMK + ["build/thesis.tex"], cwd=ROOT, capture_output=True, text=True, env=env)
     (ROOT / "build" / "latexmk.out").write_text(p.stdout + p.stderr, encoding="utf-8")
     if p.returncode != 0:
         log = (ROOT / "build" / "thesis.log")
@@ -103,25 +97,6 @@ def main():
         sys.exit(1)
 
 
-def package(data, workspace=ROOT, *, report_to=None):
-    """ORTUS upload files: <Vārds>_<Uzvārds>_<Studenta apliecības numurs>[_Pielikums] (sec. 8)."""
-    from pypdf import PdfReader, PdfWriter
-    au = data["meta"]["author"]
-    parts = au["name"].split()
-    if not parts:
-        raise ValueError("Author name is required for ORTUS export")
-    base = f"{parts[0]}_{parts[-1]}_{au['student_id']}"
-    if not base or any(c in base for c in '/\\:*?"<>|') or any(ord(c) < 32 for c in base):
-        raise ValueError("Author name and student ID must form a valid ORTUS filename")
-    out = workspace / "build" / "ortus"; out.mkdir(exist_ok=True)
-    shutil.copy(workspace / "build" / "thesis.pdf", out / f"{base}.pdf")
-    files = [workspace / d["file"] for d in data.get("drawings") or [] if d.get("file")]
-    if files:
-        w = PdfWriter()
-        for f in files:
-            for pg in PdfReader(str(f)).pages: w.add_page(pg)
-        with open(out / f"{base}_Pielikums.pdf", "wb") as fh: w.write(fh)
-    print(f"ORTUS files in {out}  (sign the PDF with a qualified e-signature before submitting)", file=report_to)
 
 
 if __name__ == "__main__":

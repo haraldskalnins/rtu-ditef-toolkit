@@ -70,6 +70,9 @@ h1, h2, p { margin: 0; }
   white-space: nowrap;
   font-size: 12px;
 }
+.outline button:disabled { opacity: 1; }
+.pane-divider { cursor: col-resize; background: var(--line); touch-action: none; }
+.pane-divider:hover, .pane-divider:focus-visible { background: #6b91ab; outline: none; }
 .source-pane, .preview-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .source-pane { border-right: 1px solid var(--line); }
 .editor-tabs, .build-toolbar {
@@ -84,7 +87,13 @@ h1, h2, p { margin: 0; }
 }
 .editor-tabs button { border-color: transparent; background: transparent; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-tabs button[aria-pressed="true"] { border-color: var(--line); background: white; font-weight: 600; }
+.screen-reader-option { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .editor-host { flex: 1; min-height: 0; overflow: hidden; }
+.visual-editor { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: grid; align-content: start; gap: 12px; background: white; }
+.visual-editor label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.visual-editor input, .visual-editor textarea { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 4px; font: inherit; color: #172635; }
+.visual-editor textarea { min-height: 90px; resize: vertical; }
+.monaco-editor .diagnostic-error-line { background: rgba(190, 45, 45, 0.1); }
 .build-toolbar { font-size: 12px; }
 .build-toolbar label { display: inline-flex; gap: 4px; align-items: center; }
 .build-toolbar button { padding: 4px 7px; }
@@ -116,6 +125,17 @@ h1, h2, p { margin: 0; }
 .setup-fields label { display: grid; gap: 4px; }
 .setup-fields input { min-width: 145px; color: inherit; border: 1px solid #cbd6df; border-radius: 6px; padding: 6px; }
 .status-bar { min-height: 25px; padding: 4px 12px; font-size: 12px; color: #384b5a; overflow-wrap: anywhere; }
+
+.dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: #0008; padding: 20px; }
+.table-dialog { background: white; border-radius: 8px; padding: 18px; width: min(850px, 100%); max-height: 90vh; overflow: auto; display: grid; gap: 12px; }
+.table-dialog h2 { font-size: 18px; }
+.table-dialog label { display: grid; gap: 5px; }
+.table-dialog input { border: 1px solid #cbd6df; border-radius: 4px; padding: 6px; min-width: 120px; }
+.table-dialog p { color: var(--muted); font-size: 13px; }
+.table-grid { overflow: auto; }
+.table-grid table { border-collapse: collapse; }
+.table-grid td { padding: 3px; }
+.table-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 @media (max-width: 800px) {
   .workspace { grid-template-columns: 105px minmax(190px, 1fr) minmax(235px, 1fr); }

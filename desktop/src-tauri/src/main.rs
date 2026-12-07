@@ -54,7 +54,7 @@ fn error(e: impl std::fmt::Display) -> String {
 
 fn engine_root(app: &AppHandle) -> AppResult<PathBuf> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    if cfg!(debug_assertions) && source.join("rtu_desktop.py").is_file() {
+    if cfg!(debug_assertions) && source.join("thesis_desktop.py").is_file() {
         return source.canonicalize().map_err(error);
     }
     let state = app.state::<AppState>();
@@ -71,26 +71,55 @@ fn engine_root(app: &AppHandle) -> AppResult<PathBuf> {
 
 fn unpack_engine() -> AppResult<tempfile::TempDir> {
     let files: &[(&str, &[u8])] = &[
-        ("rtu_desktop.py", include_bytes!("../../../rtu_desktop.py")),
-        ("rtu_build.py", include_bytes!("../../../rtu_build.py")),
-        ("rtu_render.py", include_bytes!("../../../rtu_render.py")),
-        ("rtu_text.py", include_bytes!("../../../rtu_text.py")),
         (
-            "rtu_validator.py",
-            include_bytes!("../../../rtu_validator.py"),
+            "thesis_desktop.py",
+            include_bytes!("../../../thesis_desktop.py"),
         ),
         (
-            "thesis.schema.json",
-            include_bytes!("../../../thesis.schema.json"),
-        ),
-        ("rtu.cls", include_bytes!("../../../rtu.cls")),
-        (
-            "drawing_frame.tex",
-            include_bytes!("../../../drawing_frame.tex"),
+            "thesis_build.py",
+            include_bytes!("../../../thesis_build.py"),
         ),
         (
-            "templates/main.tex.j2",
-            include_bytes!("../../../templates/main.tex.j2"),
+            "universities/__init__.py",
+            include_bytes!("../../../universities/__init__.py"),
+        ),
+        (
+            "universities/active.py",
+            include_bytes!("../../../universities/active.py"),
+        ),
+        (
+            "universities/rtu_ditef/__init__.py",
+            include_bytes!("../../../universities/rtu_ditef/__init__.py"),
+        ),
+        (
+            "universities/rtu_ditef/renderer.py",
+            include_bytes!("../../../universities/rtu_ditef/renderer.py"),
+        ),
+        (
+            "universities/rtu_ditef/build.py",
+            include_bytes!("../../../universities/rtu_ditef/build.py"),
+        ),
+        (
+            "universities/rtu_ditef/validator.py",
+            include_bytes!("../../../universities/rtu_ditef/validator.py"),
+        ),
+        ("thesis_text.py", include_bytes!("../../../thesis_text.py")),
+        ("thesis_yaml.py", include_bytes!("../../../thesis_yaml.py")),
+        (
+            "universities/rtu_ditef/thesis.schema.json",
+            include_bytes!("../../../universities/rtu_ditef/thesis.schema.json"),
+        ),
+        (
+            "universities/rtu_ditef/rtu.cls",
+            include_bytes!("../../../universities/rtu_ditef/rtu.cls"),
+        ),
+        (
+            "universities/rtu_ditef/drawing_frame.tex",
+            include_bytes!("../../../universities/rtu_ditef/drawing_frame.tex"),
+        ),
+        (
+            "universities/rtu_ditef/templates/main.tex.j2",
+            include_bytes!("../../../universities/rtu_ditef/templates/main.tex.j2"),
         ),
     ];
     let root = tempfile::Builder::new()
@@ -164,8 +193,8 @@ fn python(root: &Path, tools: &Toolchain) -> AppResult<Command> {
 
 fn engine(root: &Path, tools: &Toolchain, request: Value) -> AppResult<Value> {
     let mut child = python(root, tools)?
-        .arg(root.join("rtu_desktop.py"))
-        .env("RTU_DESKTOP_PARENT", std::process::id().to_string())
+        .arg(root.join("thesis_desktop.py"))
+        .env("THESIS_DESKTOP_PARENT", std::process::id().to_string())
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -251,6 +280,147 @@ fn persist_write(file: tempfile::NamedTempFile, path: &Path, replace: bool) -> A
 
 fn atomic_write(path: &Path, bytes: &[u8], replace: bool) -> AppResult<()> {
     persist_write(prepare_write(path, bytes)?, path, replace)
+}
+
+fn copy_figure(root: &Path, source: &Path) -> AppResult<String> {
+    let extension = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "pdf") {
+        return Err("Choose a PNG, JPEG, or PDF image".into());
+    }
+    if !source.is_file() {
+        return Err("Choose a regular image file".into());
+    }
+    let directory = relative_file(root, "figures")?;
+    fs::create_dir_all(&directory).map_err(error)?;
+    let bytes = fs::read(source).map_err(error)?;
+    for number in 1..=10000 {
+        let name = format!("figure-{number}.{extension}");
+        let target = directory.join(&name);
+        if target.exists() {
+            continue;
+        }
+        match atomic_write(&target, &bytes, false) {
+            Ok(()) => return Ok(format!("figures/{name}")),
+            Err(_) if target.exists() => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err("Could not find an available figure filename".into())
+}
+
+#[tauri::command(async)]
+fn import_figure(
+    state: State<'_, AppState>,
+    session_id: u64,
+    source: PathBuf,
+) -> AppResult<String> {
+    let session = state.session.lock().map_err(error)?;
+    let project = session
+        .as_ref()
+        .filter(|s| s.project.session_id == session_id)
+        .ok_or("Project changed before the image was imported")?;
+    copy_figure(parent(&project.project.path)?, &source)
+}
+
+#[tauri::command(async)]
+fn save_table_csv(
+    state: State<'_, AppState>,
+    session_id: u64,
+    rows: Vec<Vec<String>>,
+) -> AppResult<String> {
+    let session = state.session.lock().map_err(error)?;
+    let project = session
+        .as_ref()
+        .filter(|s| s.project.session_id == session_id)
+        .ok_or("Project changed before the table was saved")?;
+    write_table_csv(parent(&project.project.path)?, &rows)
+}
+
+fn write_table_csv(root: &Path, rows: &[Vec<String>]) -> AppResult<String> {
+    if rows.is_empty() || rows[0].is_empty() || rows.iter().any(|row| row.len() != rows[0].len()) {
+        return Err("Every table row must have the same number of cells".into());
+    }
+    let csv = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| format!("\"{}\"", cell.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n")
+        + "\r\n";
+    let directory = relative_file(root, "tables")?;
+    fs::create_dir_all(&directory).map_err(error)?;
+    for number in 1..=10000 {
+        let name = format!("table-{number}.csv");
+        let target = directory.join(&name);
+        if target.exists() {
+            continue;
+        }
+        match atomic_write(&target, csv.as_bytes(), false) {
+            Ok(()) => return Ok(format!("tables/{name}")),
+            Err(_) if target.exists() => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err("Could not find an available table filename".into())
+}
+
+#[tauri::command(async)]
+fn read_table_csv(state: State<'_, AppState>, session_id: u64, path: String) -> AppResult<String> {
+    let session = state.session.lock().map_err(error)?;
+    let project = session
+        .as_ref()
+        .filter(|s| s.project.session_id == session_id)
+        .ok_or("Project changed before the table was opened")?;
+    let target = relative_file(parent(&project.project.path)?, &path)?;
+    if target
+        .extension()
+        .and_then(|v| v.to_str())
+        .map(|v| v.to_ascii_lowercase())
+        != Some("csv".into())
+    {
+        return Err("Choose a project CSV file".into());
+    }
+    fs::read_to_string(target).map_err(error)
+}
+
+#[tauri::command(async)]
+fn update_table_csv(
+    state: State<'_, AppState>,
+    session_id: u64,
+    path: String,
+    expected: String,
+    content: String,
+) -> AppResult<()> {
+    let session = state.session.lock().map_err(error)?;
+    let project = session
+        .as_ref()
+        .filter(|s| s.project.session_id == session_id)
+        .ok_or("Project changed before the table was saved")?;
+    let target = relative_file(parent(&project.project.path)?, &path)?;
+    if target
+        .extension()
+        .and_then(|v| v.to_str())
+        .map(|v| v.to_ascii_lowercase())
+        != Some("csv".into())
+    {
+        return Err("Choose a project CSV file".into());
+    }
+    replace_table_if_unchanged(&target, &expected, &content)
+}
+
+fn replace_table_if_unchanged(target: &Path, expected: &str, content: &str) -> AppResult<()> {
+    if fs::read_to_string(target).map_err(error)? != expected {
+        return Err("The CSV changed on disk. Reopen the table to review it.".into());
+    }
+    atomic_write(target, content.as_bytes(), true)
 }
 
 #[tauri::command(async)]
@@ -662,6 +832,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            import_figure,
+            save_table_csv,
+            read_table_csv,
+            update_table_csv,
             open_project,
             create_project,
             save_project,
@@ -673,21 +847,76 @@ fn main() {
             export_files
         ])
         .run(tauri::generate_context!())
-        .expect("start RTU Thesis Editor");
+        .expect("start Thesis Editor");
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn table_edit_rejects_external_changes() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().join("table.csv");
+        std::fs::write(&path, "outside").unwrap();
+        assert!(super::replace_table_if_unchanged(&path, "old", "new").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "outside");
+        super::replace_table_if_unchanged(&path, "outside", "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    }
+    #[test]
+    fn table_csv_quotes_cells_and_preserves_existing_files() {
+        let project = tempfile::tempdir().unwrap();
+        let rows = vec![
+            vec!["heading".into(), "a,b".into()],
+            vec!["quote\"value".into(), "a\nb".into()],
+        ];
+        assert_eq!(
+            super::write_table_csv(project.path(), &rows).unwrap(),
+            "tables/table-1.csv"
+        );
+        assert_eq!(
+            super::write_table_csv(project.path(), &rows).unwrap(),
+            "tables/table-2.csv"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("tables/table-1.csv")).unwrap(),
+            "\"heading\",\"a,b\"\r\n\"quote\"\"value\",\"a\nb\"\r\n"
+        );
+        assert!(super::write_table_csv(project.path(), &[vec!["x".into()], vec![]]).is_err());
+    }
+    #[test]
+    fn image_import_preserves_existing_files() {
+        let project = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let image = source.path().join("attēls.png");
+        std::fs::write(&image, b"image one").unwrap();
+        assert_eq!(
+            super::copy_figure(project.path(), &image).unwrap(),
+            "figures/figure-1.png"
+        );
+        std::fs::write(&image, b"image two").unwrap();
+        assert_eq!(
+            super::copy_figure(project.path(), &image).unwrap(),
+            "figures/figure-2.png"
+        );
+        assert_eq!(
+            std::fs::read(project.path().join("figures/figure-1.png")).unwrap(),
+            b"image one"
+        );
+        assert!(super::copy_figure(project.path(), &source.path().join("bad.svg")).is_err());
+    }
     use super::*;
 
     #[test]
     fn embedded_engine_creates_an_independent_resource_directory() {
         let engine = unpack_engine().unwrap();
         for path in [
-            "rtu_desktop.py",
-            "thesis.schema.json",
-            "rtu.cls",
-            "templates/main.tex.j2",
+            "thesis_desktop.py",
+            "universities/rtu_ditef/thesis.schema.json",
+            "universities/rtu_ditef/rtu.cls",
+            "universities/rtu_ditef/renderer.py",
+            "universities/rtu_ditef/build.py",
+            "universities/rtu_ditef/validator.py",
+            "universities/rtu_ditef/templates/main.tex.j2",
         ] {
             assert!(engine.path().join(path).is_file(), "{path}");
         }

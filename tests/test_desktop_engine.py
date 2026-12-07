@@ -8,7 +8,7 @@ from unittest.mock import patch
 from pypdf import PdfReader
 import yaml
 
-from rtu_desktop import ROOT, parse, run, sync
+from thesis_desktop import ROOT, parse, run, sync
 
 
 class DesktopEngineTests(unittest.TestCase):
@@ -50,6 +50,56 @@ class DesktopEngineTests(unittest.TestCase):
         sample["chapters"] = [{"title": "Test", "content": [{"type": "raw"}]}]
         _, diagnostics = parse(yaml.safe_dump(sample))
         self.assertEqual(diagnostics[0]["phase"], "schema")
+
+    def test_unquoted_colon_in_content_is_paragraph(self):
+        sample = yaml.safe_load(self.request["yaml"])
+        sample["appendices"] = [{"id": "a", "title": "A", "content": ["PLACEHOLDER"]}]
+        source = yaml.safe_dump(sample, allow_unicode=True).replace('PLACEHOLDER', 'Man patīk: "rakstīt"')
+        data, diagnostics = parse(source)
+        self.assertFalse(any(item["phase"] == "schema" for item in diagnostics))
+        self.assertEqual(data["appendices"][0]["content"][0], 'Man patīk: "rakstīt"')
+        source = source.replace('- Man patīk: "rakstīt"', '- caption: Attēls')
+        _, diagnostics = parse(source)
+        self.assertTrue(any(item["phase"] == "schema" for item in diagnostics))
+
+    def test_numeric_table_id_has_actionable_diagnostic(self):
+        sample = yaml.safe_load(self.request["yaml"])
+        sample["introduction"]["content"] = [{"type": "table", "id": 1.1, "caption": "Test", "columns": [{"title": "Value"}], "rows": [["1"]]}]
+        _, diagnostics = parse(yaml.safe_dump(sample, allow_unicode=True))
+        diagnostic = next(item for item in diagnostics if "ID must be text" in item["message"])
+        self.assertGreater(diagnostic["line"], 1)
+
+    def test_csv_table_is_read_from_project_and_validated(self):
+        sample = yaml.safe_load(self.request["yaml"])
+        sample["introduction"]["content"] = ["Skatīt {tab:measurements} tabulā.", {"type": "table", "id": "measurements", "caption": "Measurements", "csv": "tables/data.csv"}]
+        table = self.project / "tables/data.csv"
+        table.parent.mkdir()
+        table.write_text('Length,Temperature\n10,"20,5"\n', encoding="utf-8")
+        request = {**self.request, "yaml": yaml.safe_dump(sample, allow_unicode=True)}
+        self.assertFalse(any(item["severity"] == "error" for item in run(request)["diagnostics"]))
+        table.write_text('Length,Temperature\n10\n', encoding="utf-8")
+        problem = next(item for item in run(request)["diagnostics"] if "heading count" in item["message"])
+        self.assertGreater(problem["line"], 1)
+        sample["introduction"]["content"][1]["csv"] = "../outside.csv"
+        request["yaml"] = yaml.safe_dump(sample, allow_unicode=True)
+        self.assertTrue(any("project-relative" in item["message"] for item in run(request)["diagnostics"]))
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ("xelatex", "latexmk", "biber")), "TeX unavailable")
+    def test_csv_changes_update_preview(self):
+        sample = yaml.safe_load(self.request["yaml"])
+        sample["introduction"]["content"] += ["Skatīt {tab:csvtest} tabulā.", {"type": "table", "id": "csvtest", "caption": "CSV tabula", "csv": "tables/data.csv"}]
+        path = self.project / "tables/data.csv"
+        path.parent.mkdir()
+        path.write_text("Vērtība\nPirmais\n", encoding="utf-8")
+        request = {**self.request, "yaml": yaml.safe_dump(sample, allow_unicode=True), "mode": "preview"}
+        result = run(request)
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        pdf = Path(request["workspace"]) / "build/thesis.pdf"
+        self.assertIn("Pirmais", " ".join(page.extract_text() for page in PdfReader(pdf).pages))
+        path.write_text("Vērtība\nOtrais\n", encoding="utf-8")
+        result = run(request)
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        self.assertIn("Otrais", " ".join(page.extract_text() for page in PdfReader(pdf).pages))
 
     def test_inspect_partial_or_invalid_yaml(self):
         for source, expected in [
@@ -98,7 +148,7 @@ class DesktopEngineTests(unittest.TestCase):
         request = {**self.request, "mode": "preview"}
         result = run(request)
         self.assertTrue(result["pdf"], result["diagnostics"])
-        with patch("rtu_desktop.subprocess.Popen", side_effect=AssertionError("cache ran TeX")):
+        with patch("thesis_desktop.subprocess.Popen", side_effect=AssertionError("cache ran TeX")):
             self.assertTrue(run(request)["pdf"])
         preview = Path(request["workspace"]) / "build/thesis.pdf"
         reader = PdfReader(preview)
@@ -114,7 +164,7 @@ class DesktopEngineTests(unittest.TestCase):
         warm = {**request, "yaml": request["yaml"].replace("Mērījumu rezultāti", "Mērījumu rādītāji")}
         self.assertNotEqual(warm["yaml"], request["yaml"])
         real_popen = subprocess.Popen
-        with patch("rtu_desktop.subprocess.Popen", wraps=real_popen) as commands:
+        with patch("thesis_desktop.subprocess.Popen", wraps=real_popen) as commands:
             result = run(warm)
             self.assertTrue(result["pdf"], result["diagnostics"])
             self.assertEqual(commands.call_count, 1)
