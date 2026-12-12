@@ -280,7 +280,7 @@ def read_labels(aux_path):
     return labels
 
 
-def post_validate(data, pdf_path, aux_path, log_path, wt):
+def post_validate(data, pdf_path, aux_path, log_path, wt, *, labels=None):
     from pypdf import PdfReader
     iss = []
     r = PdfReader(str(pdf_path))
@@ -289,7 +289,7 @@ def post_validate(data, pdf_path, aux_path, log_path, wt):
     w, h = (float(x) for x in r.pages[0].mediabox[2:])
     if abs(w - 595.28) > 2 or abs(h - 841.89) > 2:
         iss.append(Issue("ERROR", "pdf", f"page size {w:.0f}x{h:.0f} pt is not A4", "1. nodaļa"))
-    L = read_labels(aux_path)
+    L = read_labels(aux_path) if labels is None else labels
     body = L.get("rtu:bodyend")
     if body:
         lo, hi = wt.get("min_pages"), wt.get("max_pages")
@@ -312,10 +312,12 @@ def post_validate(data, pdf_path, aux_path, log_path, wt):
                 try: fonts.add(str(f.get_object().get("/BaseFont", "")))
                 except Exception: pass
     if not any("TimesNewRoman" in f for f in fonts):
-        iss.append(Issue("WARN", "fonts", "Times New Roman not installed: TeX Gyre Termes (metric-compatible) was used. "
+        fallback = ("TeX Gyre Termes (metric-compatible) was used" if labels is None
+                    else "Typst used a fallback font")
+        iss.append(Issue("WARN", "fonts", f"Times New Roman not installed: {fallback}. "
                          "Install TNR for the final PDF if the faculty checks fonts.", "1. nodaļa"))
     # log
-    lg = Path(log_path).read_text(encoding="utf-8", errors="ignore") if Path(log_path).exists() else ""
+    lg = Path(log_path).read_text(encoding="utf-8", errors="ignore") if labels is None and Path(log_path).exists() else ""
     ov = len(re.findall(r"Overfull \\hbox", lg))
     if ov:
         iss.append(Issue("WARN", "layout", f"{ov} overfull \\hbox (text sticking into the margin); check the log", ""))

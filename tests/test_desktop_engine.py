@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 import yaml
 
 from thesis_desktop import ROOT, parse, run, sync
@@ -100,6 +100,28 @@ class DesktopEngineTests(unittest.TestCase):
         result = run(request)
         self.assertTrue(result["pdf"], result["diagnostics"])
         self.assertIn("Otrais", " ".join(page.extract_text() for page in PdfReader(pdf).pages))
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ("typst", "pandoc")), "Typst tools unavailable")
+    def test_typst_preview_and_ortus_export(self):
+        sample = yaml.safe_load(self.request["yaml"])
+        sample["drawings"][0]["file"] = "scheme.pdf"
+        drawing = PdfWriter()
+        drawing.add_blank_page(width=595, height=842)
+        drawing.write(self.project / "scheme.pdf")
+        request = {**self.request, "mode": "preview", "renderer": "typst",
+                   "yaml": yaml.safe_dump(sample, allow_unicode=True)}
+        result = run(request)
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        build = Path(request["workspace"]) / "build"
+        pdf = PdfReader(build / "thesis.pdf")
+        pages = " ".join(page.extract_text() for page in pdf.pages)
+        self.assertIn("Temperatūras izmaiņas", pages)
+        self.assertIn("Typst", str(pdf.metadata["/Creator"]))
+        self.assertIn("rtu-follow-chapters-0-0", pdf.named_destinations)
+        self.assertIn("rtu-follow-drawings-0", pdf.named_destinations)
+        result = run({**request, "mode": "export", "packageOrtus": True})
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        self.assertEqual(len(list((build / "ortus").glob("*.pdf"))), 2)
 
     def test_inspect_partial_or_invalid_yaml(self):
         for source, expected in [

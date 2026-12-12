@@ -429,10 +429,18 @@ def run(request):
     diagnostics = rtu_issues("rtu", pre_validate(data, stage))
     if any(item["severity"] == "error" for item in diagnostics):
         return dict(pdf=False, diagnostics=diagnostics)
+    renderer = request.get("renderer", "latex")
+    labels = None
     try:
-        compile_document(data, stage, fingerprint)
-    except (OSError, ValueError) as exc:
-        return dict(pdf=False, diagnostics=[*diagnostics, issue("latex", exc)])
+        if renderer == "typst":
+            from thesis_typst import compile_typst
+
+            (stage / "build" / "preview.key").unlink(missing_ok=True)
+            labels = compile_typst(data, stage)
+        else:
+            compile_document(data, stage, fingerprint)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return dict(pdf=False, diagnostics=[*diagnostics, issue(renderer, exc)])
     from pypdf.errors import PdfReadError
     from thesis_build import package
     from universities.active import WORK_TYPES, post_validate
@@ -440,7 +448,7 @@ def run(request):
     build = stage / "build"
     try:
         checks, _ = post_validate(data, build / "thesis.pdf", build / "thesis.aux",
-                                  build / "thesis.log", WORK_TYPES[data["meta"]["work_type"]])
+                                  build / "thesis.log", WORK_TYPES[data["meta"]["work_type"]], labels=labels)
     except (PdfReadError, IndexError) as exc:
         (build / "preview.key").unlink(missing_ok=True)
         (build / "thesis.pdf").unlink(missing_ok=True)

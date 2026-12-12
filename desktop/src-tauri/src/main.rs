@@ -104,6 +104,7 @@ fn unpack_engine() -> AppResult<tempfile::TempDir> {
             include_bytes!("../../../universities/rtu_ditef/validator.py"),
         ),
         ("thesis_text.py", include_bytes!("../../../thesis_text.py")),
+        ("thesis_typst.py", include_bytes!("../../../thesis_typst.py")),
         ("thesis_yaml.py", include_bytes!("../../../thesis_yaml.py")),
         (
             "universities/rtu_ditef/thesis.schema.json",
@@ -654,7 +655,7 @@ async fn check_toolchain(app: AppHandle) -> AppResult<Vec<Value>> {
             };
             results.push(json!({"name":name, "ok":ok, "message":message}));
         }
-        for name in ["xelatex", "latexmk", "biber"] {
+        for name in ["xelatex", "latexmk", "biber", "typst", "pandoc"] {
             let found = which::which_in(name, Some(&path), &root).ok();
             results.push(json!({"name":name, "ok":found.is_some(),
                 "message":found.map(|p| p.display().to_string()).unwrap_or_else(|| format!("{name} was not found"))}));
@@ -681,12 +682,17 @@ async fn run_engine(
     mode: String,
     trusted: Option<bool>,
     package_ortus: Option<bool>,
+    renderer: Option<String>,
 ) -> AppResult<Value> {
     if !matches!(mode.as_str(), "validate" | "preview" | "export") {
         return Err("Unknown engine operation".into());
     }
+    let renderer = renderer.unwrap_or_else(|| "latex".into());
+    if !matches!(renderer.as_str(), "latex" | "typst") {
+        return Err("Unknown PDF renderer".into());
+    }
     if mode != "validate" && !trusted.unwrap_or(false) {
-        return Err("Trust this project before compiling TeX".into());
+        return Err("Trust this project before compiling".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -716,7 +722,7 @@ async fn run_engine(
         let package_ortus = package_ortus.unwrap_or(false);
         let stage = workspace.path().join(if mode == "export" { "export" } else { "preview" });
         let mut result = engine(&root, &tools, json!({
-            "mode":mode, "path":path, "workspace":stage, "yaml":yaml, "bib":bib, "bibPath":bib_path, "packageOrtus":package_ortus,
+            "mode":mode, "path":path, "workspace":stage, "yaml":yaml, "bib":bib, "bibPath":bib_path, "packageOrtus":package_ortus, "renderer":renderer,
         }))?;
         result["revision"] = json!(revision);
         if result["pdf"] == true {

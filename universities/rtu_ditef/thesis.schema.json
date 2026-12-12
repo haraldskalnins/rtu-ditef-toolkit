@@ -58,7 +58,7 @@
       {"type": "string"},
       {"type": "object", "required": ["type"], "properties": {
         "type": {"enum": ["p", "list", "figure", "table", "equation", "code", "raw"]},
-        "text": {"type": "string"}, "tex": {"type": "string"}, "id": {"type": "string"},
+        "text": {"type": "string"}, "tex": {"type": "string"}, "typst": {"type": "string"}, "id": {"type": "string"},
         "file": {"type": "string"}, "caption": {"type": "string"}, "note": {"type": "string"},
         "intro": {"type": "string"}, "code": {"type": "string"}, "punct": {"type": "string"},
         "csv": {"type": "string", "minLength": 1},

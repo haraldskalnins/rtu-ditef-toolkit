@@ -20,6 +20,8 @@ export interface Diagnostic {
   column?: number;
 }
 
+export type Renderer = 'latex' | 'typst';
+
 export interface EngineResult {
   revision: number;
   diagnostics: Diagnostic[];
@@ -39,9 +41,10 @@ export function runEngine(
   mode: 'validate' | 'preview' | 'export',
   trusted: boolean,
   packageOrtus?: boolean,
+  renderer?: Renderer,
 ) {
   return invoke<EngineResult>('run_engine', {
-    yaml: snapshot.yaml, bib: snapshot.bib, sessionId, revision, mode, trusted, packageOrtus,
+    yaml: snapshot.yaml, bib: snapshot.bib, sessionId, revision, mode, trusted, packageOrtus, renderer,
   });
 }
 

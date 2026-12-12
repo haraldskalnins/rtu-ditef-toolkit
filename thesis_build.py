@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Thesis builder: YAML -> LaTeX -> PDF, with profile validation.
+"""Thesis builder: YAML -> LaTeX or Typst -> PDF, with profile validation.
 
   python thesis_build.py check   [thesis.yaml]   validate only (no LaTeX needed)
   python thesis_build.py tex     [thesis.yaml]   write build/thesis.tex only
   python thesis_build.py build   [thesis.yaml]   validate + compile + post-checks   (default)
   python thesis_build.py package [thesis.yaml]   build + ORTUS-named files (+ merged drawings PDF)
-Options: --strict (warnings fail the run)   --no-validate
+Options: --renderer {latex,typst}   --strict (warnings fail the run)   --no-validate
 """
 import argparse, json, os, re, subprocess, sys
 from pathlib import Path
@@ -50,13 +50,15 @@ def write_tex(data, pages, workspace=ROOT):
 def compile_tex():
     env = os.environ.copy()
     env["TEXINPUTS"] = str(PROFILE) + os.pathsep + env.get("TEXINPUTS", "")
-    p = subprocess.run(LATEXMK + ["build/thesis.tex"], cwd=ROOT, capture_output=True, text=True, env=env)
+    force = ["-g"] if (ROOT / "build" / "thesis.typst-pdf").exists() else []
+    p = subprocess.run(LATEXMK + force + ["build/thesis.tex"], cwd=ROOT, capture_output=True, text=True, env=env)
     (ROOT / "build" / "latexmk.out").write_text(p.stdout + p.stderr, encoding="utf-8")
     if p.returncode != 0:
         log = (ROOT / "build" / "thesis.log")
         err = re.findall(r"^!.*\n(?:.*\n){0,4}", log.read_text(errors="ignore"), re.M) if log.exists() else []
         print("LaTeX FAILED:\n" + "".join(err[:3]) + "\nSee build/thesis.log")
         sys.exit(3)
+    (ROOT / "build" / "thesis.typst-pdf").unlink(missing_ok=True)
 
 
 def report(issues):
@@ -69,7 +71,10 @@ def main():
     ap.add_argument("cmd", nargs="?", default="build", choices=["check", "tex", "build", "package"])
     ap.add_argument("yaml", nargs="?", default="thesis.yaml")
     ap.add_argument("--strict", action="store_true"); ap.add_argument("--no-validate", action="store_true")
+    ap.add_argument("--renderer", choices=["latex", "typst"], default="latex")
     a = ap.parse_args()
+    if a.cmd == "tex" and a.renderer == "typst":
+        ap.error("Use build or package with --renderer typst")
     data = load(ROOT / a.yaml)
     wt = WORK_TYPES[data["meta"]["work_type"]]
     errs = warns = 0
@@ -81,14 +86,29 @@ def main():
         sys.exit(1 if errs or (a.strict and warns) else 0)
     if errs:
         print("Fix the errors above first (or use --no-validate)."); sys.exit(1)
-    write_tex(data, pages=0)
-    if a.cmd == "tex":
-        print("wrote build/thesis.tex"); return
-    print("== Compiling (pass 1) =="); compile_tex()
-    pages = read_labels(ROOT / "build" / "thesis.aux").get("rtu:bodyend", 0)
-    write_tex(data, pages=pages)                       # second pass fills in the page count of the annotation
-    print(f"== Compiling (pass 2, body = {pages} pages) =="); compile_tex()
-    issues, L = post_validate(data, ROOT / "build" / "thesis.pdf", ROOT / "build" / "thesis.aux", ROOT / "build" / "thesis.log", wt)
+    build = ROOT / "build"
+    labels = None
+    if a.renderer == "typst":
+        from thesis_typst import compile_typst
+
+        try:
+            labels = compile_typst(data, ROOT)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            print(f"Typst failed: {exc}", file=sys.stderr)
+            sys.exit(3)
+    else:
+        write_tex(data, pages=0)
+        if a.cmd == "tex":
+            print("wrote build/thesis.tex")
+            return
+        print("== Compiling (pass 1) ==")
+        compile_tex()
+        pages = read_labels(build / "thesis.aux").get("rtu:bodyend", 0)
+        write_tex(data, pages=pages)
+        print(f"== Compiling (pass 2, body = {pages} pages) ==")
+        compile_tex()
+    issues, _ = post_validate(data, build / "thesis.pdf", build / "thesis.aux",
+                              build / "thesis.log", wt, labels=labels)
     print("== PDF checks =="); e2, w2 = report(issues)
     print("PDF: build/thesis.pdf")
     if a.cmd == "package":

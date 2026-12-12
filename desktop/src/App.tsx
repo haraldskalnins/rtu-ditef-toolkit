@@ -8,7 +8,7 @@ import { contentHeader, diagnosticLine, tableAtLine, updateInlineTable, type Edi
 import { formatCsv, parseCsv } from './csv';
 import { visualFields, replaceVisualField, type VisualField } from './visual';
 import { clearRecovery, readRecovery, writeRecovery } from './recovery';
-import { hasErrors, runEngine, type Diagnostic, type Project, type Snapshot, type ToolStatus } from './engine';
+import { hasErrors, runEngine, type Diagnostic, type Project, type Renderer, type Snapshot, type ToolStatus } from './engine';
 
 const Editor = lazy(() => import('./Editor'));
 const PdfPreview = lazy(() => import('./PdfPreview'));
@@ -54,6 +54,8 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [python, setPython] = useState('');
   const [texBin, setTexBin] = useState('');
+  const [renderer, setRenderer] = useState<Renderer>('latex');
+  const currentRenderer = useRef<Renderer>('latex');
   const [toolchainLoaded, setToolchainLoaded] = useState(false);
   const [setupVersion, setSetupVersion] = useState(0);
   const revision = useRef(0);
@@ -161,7 +163,7 @@ export default function App() {
         const buildRevision = ++revision.current;
         setLastPreviewRequest(buildRevision);
         try {
-          const result = await runEngine(job, job.sessionId, buildRevision, 'preview', true);
+          const result = await runEngine(job, job.sessionId, buildRevision, 'preview', true, undefined, currentRenderer.current);
           if (job.revision !== latest.current.revision) continue;
           compileDiagnosticsRevision.current = job.revision;
           setDiagnostics(result.diagnostics);
@@ -427,7 +429,7 @@ export default function App() {
 
   async function trustProject() {
     if (trusted) return true;
-    const allowed = await ask('This project can contain raw LaTeX. Compile only files you trust. Enable compilation for this session?', {
+    const allowed = await ask('This project can contain raw LaTeX or Typst. Compile only files you trust. Enable compilation for this session?', {
       title: 'Trust this project',
       kind: 'warning',
     });
@@ -466,7 +468,7 @@ export default function App() {
       const savedRevision = latest.current.revision;
       const exportRevision = ++revision.current;
       setMessage('Building final PDF…');
-      const result = await runEngine({ yaml: saved.yaml, bib: saved.bib }, saved.sessionId, exportRevision, 'export', true, packageOrtus);
+      const result = await runEngine({ yaml: saved.yaml, bib: saved.bib }, saved.sessionId, exportRevision, 'export', true, packageOrtus, currentRenderer.current);
       if (latest.current.revision === savedRevision) {
         compileDiagnosticsRevision.current = savedRevision;
         setDiagnostics(result.diagnostics);
@@ -610,7 +612,7 @@ export default function App() {
       </header>
 
       {showSetup && <section className="setup-panel" aria-label="Toolchain setup">
-        <p>Install Python with the packages in <code>requirements.txt</code> and a TeX distribution with XeLaTeX, latexmk, and Biber.</p>
+        <p>Install Python with the packages in <code>requirements.txt</code> plus the tools for your renderer. LaTeX uses XeLaTeX, latexmk, and Biber. Typst uses Typst and Pandoc.</p>
         <ul>{toolStatus.map((tool) => <li key={tool.name} className={tool.ok ? '' : 'error'}>{tool.name} · {tool.message}</li>)}</ul>
         <div className="setup-fields">
           <label>Python executable<input value={python} onChange={(event) => setPython(event.target.value)} placeholder="Auto-detect" disabled={!toolchainLoaded || busy} /></label>
@@ -671,6 +673,15 @@ export default function App() {
 
         <section className="preview-pane" aria-label="Preview and export">
           <div className="build-toolbar">
+            <label>Renderer <select value={renderer} disabled={busy || building} onChange={(event) => {
+              const next = event.target.value as Renderer;
+              currentRenderer.current = next;
+              setRenderer(next);
+              publishDraft(latest.current);
+            }}>
+              <option value="latex">LaTeX</option>
+              <option value="typst">Typst</option>
+            </select></label>
             <label><input type="checkbox" checked={autoPreview} onChange={(event) => {
               setAutoPreview(event.target.checked);
               if (!event.target.checked && pending.current) {

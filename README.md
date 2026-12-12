@@ -65,6 +65,10 @@ npm ci
 npm run tauri -- dev
 ```
 
+Choose **Typst** in the desktop **Renderer** menu to use it for preview, PDF export, and ORTUS export. LaTeX remains the default. Install Typst 0.15+ and Pandoc 3.14+ on your `PATH` (macOS: `brew install typst pandoc`). Pandoc converts LaTeX equations from the existing YAML.
+
+From the command line, run `python thesis_build.py build --renderer typst` or `python thesis_build.py package --renderer typst`. The build writes `build/thesis.typ` and `build/thesis.pdf`. For raw LaTeX or TeX-only figure blocks, add equivalent Typst markup in a `typst:` field alongside `tex:`. Typst uses its own layout and bibliography engine, so pagination and citation formatting can differ.
+
 The app's **Toolchain** panel checks the engine dependencies and lets you select a Python executable or TeX bin folder. From the same terminal, run `python -c "import yaml, jinja2, pypdf, jsonschema"`, `xelatex --version`, `latexmk -v`, and `biber --version` to check the dependencies manually. On macOS, the standard MacTeX executable folder is `/Library/TeX/texbin`. If Windows does not find the TeX commands after installation, restart PowerShell to refresh its `PATH`.
 
 If a OneDrive checkout reports a Cargo build error such as `Operation not permitted`, put build output in a local directory. On macOS, run `CARGO_TARGET_DIR="$TMPDIR/rtu-ditef-target" npm run tauri -- dev` from `desktop`. If the error persists, run the source checkout from a folder outside OneDrive. Your thesis files can stay in their original folder.
