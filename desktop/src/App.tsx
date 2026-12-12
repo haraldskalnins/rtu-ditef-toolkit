@@ -677,6 +677,7 @@ export default function App() {
               const next = event.target.value as Renderer;
               currentRenderer.current = next;
               setRenderer(next);
+              if (next === 'latex') void invoke('stop_typst_watch', { sessionId: project.sessionId });
               publishDraft(latest.current);
             }}>
               <option value="latex">LaTeX</option>

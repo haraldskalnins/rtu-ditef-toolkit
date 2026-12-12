@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
@@ -30,13 +30,56 @@ struct Session {
     workspace: Arc<tempfile::TempDir>,
     preview: Option<(u64, Vec<u8>)>,
     export: Option<(u64, bool)>,
+    typst_worker: Arc<Mutex<Option<TypstWorker>>>,
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Toolchain {
     python: Option<PathBuf>,
     tex_bin: Option<PathBuf>,
+}
+
+struct TypstWorker {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+    tools: Toolchain,
+}
+
+impl Drop for TypstWorker {
+    fn drop(&mut self) {
+        self.input.take();
+        let _ = self.child.wait();
+    }
+}
+
+impl TypstWorker {
+    fn start(root: &Path, tools: &Toolchain) -> AppResult<Self> {
+        let mut child = python(root, tools)?
+            .arg(root.join("thesis_desktop.py"))
+            .arg("--watch-server")
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn().map_err(error)?;
+        let input = child.stdin.take();
+        let output = BufReader::new(child.stdout.take().ok_or("Typst worker output unavailable")?);
+        Ok(Self { child, input, output, tools: tools.clone() })
+    }
+
+    fn run(&mut self, request: &Value) -> AppResult<Value> {
+        let input = self.input.as_mut().ok_or("Typst worker input unavailable")?;
+        serde_json::to_writer(&mut *input, request).map_err(error)?;
+        input.write_all(b"\n").map_err(error)?;
+        input.flush().map_err(error)?;
+        let mut response = String::new();
+        if self.output.read_line(&mut response).map_err(error)? == 0 {
+            return Err("Typst worker stopped unexpectedly".into());
+        }
+        serde_json::from_str(&response).map_err(error)
+    }
 }
 
 #[derive(Default)]
@@ -464,6 +507,7 @@ fn open_project(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> Ap
         workspace,
         preview: None,
         export: None,
+        typst_worker: Arc::new(Mutex::new(None)),
     });
     Ok(project)
 }
@@ -697,7 +741,7 @@ async fn run_engine(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         // Keep the project workspace alive while also allowing project switches.
-        let (path, bib_path, workspace, saved_version) = {
+        let (path, bib_path, workspace, saved_version, typst_worker) = {
             let session = state.session.lock().map_err(error)?;
             let session = session.as_ref().filter(|s| s.project.session_id == session_id)
                 .ok_or("Project changed before the engine started")?;
@@ -706,6 +750,7 @@ async fn run_engine(
                 session.project.bib_path.clone(),
                 Arc::clone(&session.workspace),
                 session.saved_version,
+                Arc::clone(&session.typst_worker),
             )
         };
         let build_guard = if mode == "validate" { None } else { Some(state.build.lock().map_err(error)?) };
@@ -721,9 +766,28 @@ async fn run_engine(
         }
         let package_ortus = package_ortus.unwrap_or(false);
         let stage = workspace.path().join(if mode == "export" { "export" } else { "preview" });
-        let mut result = engine(&root, &tools, json!({
+        let request = json!({
             "mode":mode, "path":path, "workspace":stage, "yaml":yaml, "bib":bib, "bibPath":bib_path, "packageOrtus":package_ortus, "renderer":renderer,
-        }))?;
+        });
+        let mut result = if mode == "preview" && renderer == "typst" {
+            let mut worker = typst_worker.lock().map_err(error)?;
+            if worker.as_ref().is_some_and(|worker| worker.tools != tools) {
+                *worker = None;
+            }
+            if worker.is_none() {
+                *worker = Some(TypstWorker::start(&root, &tools)?);
+            }
+            let result = worker.as_mut().expect("worker started").run(&request);
+            if result.is_err() {
+                *worker = None;
+            }
+            result?
+        } else {
+            if mode == "preview" {
+                *typst_worker.lock().map_err(error)? = None;
+            }
+            engine(&root, &tools, request)?
+        };
         result["revision"] = json!(revision);
         if result["pdf"] == true {
             let preview_bytes = if mode == "preview" {
@@ -746,6 +810,18 @@ async fn run_engine(
         drop(build_guard);
         Ok(result)
     }).await.map_err(error)?
+}
+
+#[tauri::command(async)]
+fn stop_typst_watch(state: State<'_, AppState>, session_id: u64) -> AppResult<()> {
+    let worker = {
+        let session = state.session.lock().map_err(error)?;
+        let session = session.as_ref().filter(|s| s.project.session_id == session_id)
+            .ok_or("Project changed")?;
+        Arc::clone(&session.typst_worker)
+    };
+    *worker.lock().map_err(error)? = None;
+    Ok(())
 }
 
 #[tauri::command]
@@ -849,6 +925,7 @@ fn main() {
             get_toolchain,
             check_toolchain,
             run_engine,
+            stop_typst_watch,
             read_pdf,
             export_files
         ])

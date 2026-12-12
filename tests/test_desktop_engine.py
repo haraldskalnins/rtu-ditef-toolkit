@@ -1,6 +1,8 @@
 from pathlib import Path
 import shutil
+import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -122,6 +124,55 @@ class DesktopEngineTests(unittest.TestCase):
         result = run({**request, "mode": "export", "packageOrtus": True})
         self.assertTrue(result["pdf"], result["diagnostics"])
         self.assertEqual(len(list((build / "ortus").glob("*.pdf"))), 2)
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ("typst", "pandoc")), "Typst tools unavailable")
+    def test_typst_watcher_reuses_process_and_recovers_from_errors(self):
+        from thesis_typst import TypstWatcher
+
+        watcher = TypstWatcher()
+        self.addCleanup(watcher.close)
+        request = {**self.request, "mode": "preview", "renderer": "typst"}
+        result = run(request, watcher)
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        pid = watcher.process.pid
+        changed = {**request, "yaml": request["yaml"].replace("Mērījumu rezultāti", "Mērījumu rādītāji")}
+        result = run(changed, watcher)
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        self.assertEqual(watcher.process.pid, pid)
+        pdf = PdfReader(Path(request["workspace"]) / "build/thesis.pdf")
+        self.assertIn("Mērījumu rādītāji", " ".join(page.extract_text() for page in pdf.pages))
+        sample = yaml.safe_load(changed["yaml"])
+        sample["introduction"]["content"].append({"type": "raw", "tex": "x", "typst": "#unknown()"})
+        broken = {**changed, "yaml": yaml.safe_dump(sample, allow_unicode=True)}
+        result = run(broken, watcher)
+        self.assertFalse(result["pdf"])
+        self.assertTrue(any("unknown" in item["message"] for item in result["diagnostics"]))
+        result = run(changed, watcher)
+        self.assertTrue(result["pdf"], result["diagnostics"])
+        self.assertEqual(watcher.process.pid, pid)
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ("typst", "pandoc")), "Typst tools unavailable")
+    def test_typst_watch_server_accepts_multiple_previews(self):
+        request = {**self.request, "mode": "preview", "renderer": "typst"}
+        process = subprocess.Popen(
+            [sys.executable, str(ROOT / "thesis_desktop.py"), "--watch-server"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            for title in ("Mērījumu rezultāti", "Mērījumu rādītāji"):
+                request["yaml"] = self.request["yaml"].replace("Mērījumu rezultāti", title)
+                process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+                result = json.loads(process.stdout.readline())
+                self.assertTrue(result["pdf"], result["diagnostics"])
+            process.stdin.close()
+            self.assertEqual(process.wait(timeout=10), 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+            process.stderr.close()
 
     def test_inspect_partial_or_invalid_yaml(self):
         for source, expected in [

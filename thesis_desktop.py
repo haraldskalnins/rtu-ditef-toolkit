@@ -369,7 +369,7 @@ def compile_document(data, stage, fingerprint):
     raise ValueError("The annotation page count did not converge")
 
 
-def run(request):
+def run(request, watcher=None):
     path = Path(request["path"])
     root = path.parent
     if request["mode"] == "inspect":
@@ -436,7 +436,7 @@ def run(request):
             from thesis_typst import compile_typst
 
             (stage / "build" / "preview.key").unlink(missing_ok=True)
-            labels = compile_typst(data, stage)
+            labels = watcher.compile(data, stage) if watcher else compile_typst(data, stage)
         else:
             compile_document(data, stage, fingerprint)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -475,8 +475,22 @@ def rtu_issues(phase, issues):
 
 
 if __name__ == "__main__":
-    try:
-        result = run(json.load(sys.stdin))
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-        result = fail(exc)
-    print(json.dumps(result))
+    if len(sys.argv) > 1 and sys.argv[1] == "--watch-server":
+        from thesis_typst import TypstWatcher
+
+        watcher = TypstWatcher()
+        try:
+            for line in sys.stdin:
+                try:
+                    result = run(json.loads(line), watcher)
+                except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+                    result = fail(exc)
+                print(json.dumps(result), flush=True)
+        finally:
+            watcher.close()
+    else:
+        try:
+            result = run(json.load(sys.stdin))
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+            result = fail(exc)
+        print(json.dumps(result))
